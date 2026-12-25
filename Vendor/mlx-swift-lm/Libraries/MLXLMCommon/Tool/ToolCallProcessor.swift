@@ -83,6 +83,16 @@ public class ToolCallProcessor {
     private func processInlineChunk(_ chunk: String) -> String? {
         toolCallBuffer += chunk
 
+        if let trigger = parser.inlineTrigger {
+            guard let start = toolCallBuffer.range(of: trigger, options: .literal) else {
+                // Keep only what could be the start of a trigger split across chunks.
+                // Parsing the whole reply here made each token cost more than the last.
+                toolCallBuffer = String(toolCallBuffer.suffix(trigger.count - 1))
+                return chunk
+            }
+            toolCallBuffer.removeSubrange(..<start.lowerBound)
+        }
+
         if let toolCall = parser.parse(content: toolCallBuffer, tools: tools) {
             toolCalls.append(toolCall)
             toolCallBuffer = ""

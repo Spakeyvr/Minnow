@@ -19,12 +19,21 @@ public protocol ToolCallParser: Sendable {
     /// Returns `nil` for inline formats that don't use wrapper tags.
     var endTag: String? { get }
 
+    /// Text every call in an inline format opens with. Output before it cannot be
+    /// part of a call, so the processor does not keep or parse it. `nil` parses the
+    /// whole output on every chunk.
+    var inlineTrigger: String? { get }
+
     /// Parse the content into a `ToolCall`.
     /// - Parameters:
     ///   - content: The text content to parse (may include tags)
     ///   - tools: Optional tool schemas for type-aware parsing
     /// - Returns: A `ToolCall` if parsing succeeds, `nil` otherwise
     func parse(content: String, tools: [[String: any Sendable]]?) -> ToolCall?
+}
+
+extension ToolCallParser {
+    public var inlineTrigger: String? { nil }
 }
 
 // MARK: - ToolCallFormat Enum

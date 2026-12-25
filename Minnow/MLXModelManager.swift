@@ -82,6 +82,8 @@ final class MLXModelManager: ObservableObject {
     /// Identifies `tuningTask`, so a finishing task only clears the property
     /// while it still refers to that task and not to a newer one.
     var tuningTaskID: UUID?
+    /// Benchmarks an interrupted tuning run already finished for the loaded model.
+    var partialTuningResults: PartialTuningResults?
     /// Post-load shader prewarm. Tracked so teardown and a superseding load
     /// can cancel it instead of letting it hold the old container.
     var prewarmTask: Task<Void, Never>?

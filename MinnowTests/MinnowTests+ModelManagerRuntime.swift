@@ -65,6 +65,41 @@ extension MinnowTests {
 
     // MARK: - Device Profile
 
+    @Test func interruptedPrefillTuningOnlyMeasuresTheRemainingCandidates() {
+        typealias Partial = MLXModelManager.PartialTuningResults
+        func conditions(
+            model: String = "qwen3.5-0.8b-4bit",
+            maxKVSize: Int? = nil,
+            thermalState: ProcessInfo.ThermalState = .nominal
+        ) -> Partial.Conditions {
+            Partial.Conditions(
+                modelID: model,
+                cacheConfiguration: MLXSessionCacheConfiguration(maxKVSize: maxKVSize, cacheCompression: nil),
+                thermalState: thermalState
+            )
+        }
+        func result(_ candidate: Int) -> MLXModelManager.TuningBenchmarkResult {
+            MLXModelManager.TuningBenchmarkResult(
+                candidate: candidate, promptTokensPerSecond: 1, decodeTokensPerSecond: 1,
+                totalLatency: 1, kvBytes: 1, workspaceBytes: 1, totalBytes: 1
+            )
+        }
+        let candidates = [256, 512, 1024]
+
+        var interrupted = Partial.resuming(nil, under: conditions())
+        #expect(interrupted.remaining(of: candidates) == candidates)
+        interrupted.record(result(256))
+
+        let resumed = Partial.resuming(interrupted, under: conditions())
+        #expect(resumed.remaining(of: candidates) == [512, 1024])
+        #expect(resumed.results.map(\.candidate) == [256])
+
+        // Speeds measured under other conditions are not comparable.
+        for changed in [conditions(model: "other"), conditions(maxKVSize: 4_096), conditions(thermalState: .serious)] {
+            #expect(Partial.resuming(interrupted, under: changed).remaining(of: candidates) == candidates)
+        }
+    }
+
     @Test func deviceProfileReadsRAMPrecautionsFromInjectedDefaults() {
         let defaults = testEnvironment.defaults
         defaults.set(false, forKey: AppSettingsKeys.disableRAMPrecautions)

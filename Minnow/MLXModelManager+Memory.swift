@@ -37,6 +37,7 @@ extension MLXModelManager {
         logger.notice("MLX received memory warning; clearing caches and invalidating sessions")
         hasSeenMemoryWarningSinceCurrentLoad = true
         deferredTuningModelID = nil
+        partialTuningResults = nil
         cancelTuningTask()
         Task {
             await inferenceWorker.invalidateAll(reason: "memory_warning")
@@ -95,6 +96,7 @@ extension MLXModelManager {
         promptTokenCountCache.removeAll()
         deferredPrewarmModelID = nil
         deferredTuningModelID = nil
+        partialTuningResults = nil
         prewarmInFlightModelID = nil
         // The prewarm holds its own reference to the container; cancelling it
         // lets the old weights go before the next model loads.

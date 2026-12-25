@@ -451,7 +451,7 @@ private struct OnboardingDownloadStatusView: View {
                         .font(.subheadline)
                         .fontWeight(.semibold)
                     ProgressView(value: modelManager.downloadProgress)
-                    Text(modelManager.downloadProgress, format: .percent.precision(.fractionLength(0)))
+                    Text(MLXModelManager.displayedProgress(modelManager.downloadProgress), format: .percent.precision(.fractionLength(0)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("You can finish onboarding now and keep using the app while this continues.")

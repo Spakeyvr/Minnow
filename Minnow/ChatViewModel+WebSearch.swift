@@ -41,8 +41,7 @@ extension ChatViewModel {
     // Extract the first <sources>...</sources> block content (without the tags)
     func extractSources(from text: String) -> String? {
         let ns = text as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard let match = SharedRegexes.sourcesBlock.firstMatch(in: text, options: [], range: range),
+        guard let match = SharedRegexes.tagMatches(SharedRegexes.sourcesBlock, in: text).first,
               match.numberOfRanges >= 2 else { return nil }
         let inner = match.range(at: 1)
         guard inner.location != NSNotFound else { return nil }

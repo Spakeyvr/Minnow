@@ -18,6 +18,7 @@ import UIKit
 @MainActor
 @Observable
 final class ChatStreamingState {
+    var replacement: Message?
     var isGenerating = false
     var streamingMessageID: UUID?
     var activity: StreamingActivity = .loading

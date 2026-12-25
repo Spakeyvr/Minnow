@@ -62,7 +62,7 @@ struct StandardMessageBubble: View {
     var body: some View {
         // displayText strips hidden image context; a sources block (inserted whole
         // by the view model) is removed while streaming too, so it never flashes.
-        let visibleText = MessageSourcesSplit.visibleText(message.displayText, caching: !isStreaming)
+        let visibleText = isUser ? message.userVisibleText : MessageSourcesSplit.visibleText(message.displayText, caching: !isStreaming)
 
         HStack(alignment: .bottom, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {

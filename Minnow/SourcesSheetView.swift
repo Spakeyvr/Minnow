@@ -98,7 +98,7 @@ private struct SourceButtonFavicon: View {
     }
 }
 
-/// A source's favicon, or its domain's initial while it loads or when it has none.
+/// A local domain initial, including for chats saved with a remote icon URL.
 /// The callers add their own shape and border.
 private struct FaviconImage: View {
     let source: WebSearchSource
@@ -107,25 +107,16 @@ private struct FaviconImage: View {
     let initialScale: CGFloat
 
     var body: some View {
-        Group {
-            if let faviconURL = source.faviconURL.flatMap(URL.init(string:)) {
-                AsyncImage(url: faviconURL) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: {
-                    initial
-                }
-            } else {
-                initial
-            }
-        }
-        .frame(width: size, height: size)
-    }
-
-    private var initial: some View {
-        Text(String(source.domainName.prefix(1)).uppercased())
+        // Saved sources are offline content. Even decorative remote images disclose a visit.
+        Text(source.localMonogram)
             .font(.system(size: size * initialScale, weight: .bold))
             .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
     }
+}
+
+extension WebSearchSource {
+    var localMonogram: String { String(domainName.prefix(1)).uppercased() }
 }
 
 // MARK: - Structured web sources

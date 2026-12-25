@@ -53,9 +53,14 @@ extension MLXModelManager {
         startDownload(for: model)
     }
 
+    // A replacement package can fix local files, but cannot change device limits.
+    func canDownload(_ model: MLXModelInfo) -> Bool {
+        !model.isAvailable && deviceSupportProfile.supportsModel(model)
+    }
+
     func startDownload(for model: MLXModelInfo) {
         guard !isDownloading else { return }
-        if let issue = availabilityIssue(for: model) {
+        if let issue = deviceSupportProfile.availabilityIssue(for: model) {
             downloadError = issue
             downloadErrorModelID = model.id
             return
@@ -92,7 +97,7 @@ extension MLXModelManager {
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
                             guard let self, self.activeDownloadRunID == runID else { return }
-                            self.publishDownloadProgress(progress)
+                            self.publishDownloadProgress(min(progress, 0.99))
                         }
                     }
                 )
@@ -148,6 +153,11 @@ extension MLXModelManager {
                 }
             }
         }
+    }
+
+    /// Whole percentages round 99.9% to 100 before verification has finished.
+    static func displayedProgress(_ progress: Double) -> Double {
+        progress < 1 ? min(0.99, progress) : 1
     }
 
     func cancelDownload() {

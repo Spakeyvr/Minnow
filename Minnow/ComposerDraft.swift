@@ -16,3 +16,16 @@ struct ComposerDraft {
         text = preEditText ?? inputText
     }
 }
+
+struct AttachmentImportState {
+    private var current: UUID?
+
+    mutating func begin() -> UUID {
+        let request = UUID()
+        current = request
+        return request
+    }
+
+    mutating func invalidate() { current = nil }
+    func isCurrent(_ request: UUID) -> Bool { current == request }
+}

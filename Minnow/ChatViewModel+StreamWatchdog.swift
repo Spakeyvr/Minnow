@@ -18,12 +18,18 @@ extension ChatViewModel {
         private let isSearching: @MainActor () -> Bool
         private var lastEventAt = ContinuousClock.now
         private var task: Task<Void, Never>?
-        var hasOutput = false
+        private var sleepingUntil: ContinuousClock.Instant?
+        private var expire: (@MainActor @Sendable (Duration) -> Void)?
+        var hasOutput = false {
+            didSet { if oldValue != hasOutput { wakeIfEarlier() } }
+        }
 
         /// The prompt is processed before the first token and again after each
         /// tool result, and emits nothing meanwhile, so those waits get extra time.
         private let prefillAllowance: Duration
-        var awaitingPrefill = true
+        var awaitingPrefill = true {
+            didSet { if oldValue != awaitingPrefill { wakeIfEarlier() } }
+        }
 
         init(
             timeouts: StreamTimeouts,
@@ -45,20 +51,34 @@ extension ChatViewModel {
 
         func recordEvent() {
             lastEventAt = .now
+            wakeIfEarlier()
+        }
+
+        private func wakeIfEarlier() {
+            guard let sleepingUntil, lastEventAt.advanced(by: currentTimeout) < sleepingUntil else { return }
+            task?.cancel()
+            schedule()
         }
 
         func start(onExpire: @escaping @MainActor @Sendable (Duration) -> Void) {
             lastEventAt = .now
+            expire = onExpire
+            schedule()
+        }
+
+        private func schedule() {
+            sleepingUntil = nil
             task = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
                     guard let self else { return }
                     let timeout = self.currentTimeout
                     let deadline = self.lastEventAt.advanced(by: timeout)
                     if ContinuousClock.now >= deadline {
-                        onExpire(timeout)
+                        self.expire?(timeout)
                         return
                     }
                     do {
+                        self.sleepingUntil = deadline
                         try await Task.sleep(until: deadline, clock: .continuous)
                     } catch {
                         return
@@ -70,6 +90,8 @@ extension ChatViewModel {
         func stop() {
             task?.cancel()
             task = nil
+            expire = nil
+            sleepingUntil = nil
         }
     }
 }

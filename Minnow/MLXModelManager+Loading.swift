@@ -24,6 +24,10 @@ extension MLXModelManager {
         let preferredModel = modelID.flatMap { id in
             availableModels.first(where: { $0.id == id })
         }
+        if let modelID, preferredModel == nil {
+            reportLoadError(String(localized: "Selected MLX model '\(modelID)' is no longer known. Choose another model.", bundle: .appLocalized))
+            return
+        }
         guard let model = preferredModel ?? availableModels.first else {
             return
         }
@@ -72,6 +76,7 @@ extension MLXModelManager {
     }
 
     func clearLoadError() {
+        guard loadError != nil else { return }
         loadError = nil
     }
 

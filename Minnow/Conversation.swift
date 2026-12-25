@@ -20,6 +20,9 @@ final class Conversation {
     var preferredBackendRawValue: String?
     var preferredModelID: String?
     var chatPreferences: String = ""
+    // Kept with the selected chat across navigation, never written to chat history.
+    @Transient var draft = ComposerDraft()
+    @Transient var lastSaveFailed = false
     @Relationship(deleteRule: .cascade, inverse: \Message.conversation)
     var messages: [Message]
 
@@ -72,5 +75,18 @@ final class Conversation {
             if unmatched.isEmpty { return true }
         }
         return false
+    }
+}
+
+extension Conversation {
+    func applyDraftPreferences(_ value: String) {
+        guard messages.isEmpty else { return }
+        chatPreferences = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension Conversation {
+    var hasSuccessfulReply: Bool {
+        messages.contains { $0.role == .assistant && $0.isFinal && !$0.userVisibleText.isEmpty }
     }
 }

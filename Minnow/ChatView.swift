@@ -45,6 +45,8 @@ struct ChatView: View {
     @State private var showImagePicker = false
     @State private var selectedImage: UIImage?
     @State private var selectedImageToken = UUID()
+    @State private var imports = AttachmentImportState()
+    @State private var showModelManagement = false
     @State private var selectedPhotoItem: PhotosPickerItem?
 
     // Error handling states
@@ -81,7 +83,7 @@ struct ChatView: View {
 
     private var webSearchToggleAvailable: Bool {
         networkMonitor.isConnected &&
-        selectedImage == nil &&
+        !hasComposerImage &&
         modelBackendBridge.toolCallsAvailableForCurrentBackend &&
         viewModel.searchService != nil
     }
@@ -98,7 +100,7 @@ struct ChatView: View {
         if !networkMonitor.isConnected {
             return String(localized: "Web search needs an internet connection.", bundle: .appLocalized, locale: locale)
         }
-        if selectedImage != nil {
+        if hasComposerImage {
             return String(localized: "Web search isn't available while an image is attached.", bundle: .appLocalized, locale: locale)
         }
         if viewModel.searchService == nil {
@@ -134,6 +136,18 @@ struct ChatView: View {
         let messageID: UUID
         let messageOrder: Int
         let previousInputText: String
+        let previousImage: UIImage?
+        let previousSearch: Bool
+        var retainedImage: MessageAttachment?
+        var removeImage = false
+    }
+
+    private var hasComposerImage: Bool {
+        selectedImage != nil || editingSession?.retainedImage != nil
+    }
+
+    static func shouldFollowReply(_ id: UUID?, last: UUID?) -> Bool {
+        id != nil && id == last
     }
 
     struct ScrollFollowState: Equatable {
@@ -153,11 +167,6 @@ struct ChatView: View {
             let sizeChanged = contentHeight != old.contentHeight || visibleHeight != old.visibleHeight
             return sizeChanged && old.isNearBottom && distanceFromBottom > 0.5
         }
-    }
-
-    private struct MessageEditingCommit {
-        let messageID: UUID?
-        let requiresTitleRegeneration: Bool
     }
 
     /// What the composer held before a send cleared it.
@@ -241,8 +250,7 @@ struct ChatView: View {
             }
             // Scroll when streaming message changes
             .onChange(of: viewModel.streamingMessageID) { _, newID in
-                guard let id = newID,
-                      sortedMessages.contains(where: { $0.id == id }) else { return }
+                guard Self.shouldFollowReply(newID, last: messages.last?.id) else { return }
                 scrollToBottom(animated: true)
             }
             // Scroll when the last message ID changes (more precise than count)
@@ -256,7 +264,7 @@ struct ChatView: View {
             viewModel.composerDraft.recordText(text, preEditText: editingSession?.previousInputText)
         }
         .onChange(of: selectedImageToken) {
-            viewModel.composerDraft.image = selectedImage
+            if editingSession == nil { viewModel.composerDraft.image = selectedImage }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
@@ -264,7 +272,7 @@ struct ChatView: View {
                 // Not sortedMessages: editing the first message hides every message,
                 // which must not unlock the model mid-conversation.
                 NavigationTitleView(
-                    hasMessages: canStartNewChat,
+                    hasMessages: viewModel.isBusy || viewModel.conversation.hasSuccessfulReply,
                     modelBackendBridge: modelBackendBridge
                 )
             }
@@ -282,16 +290,19 @@ struct ChatView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
-                // Image preview (if image is attached)
-                if let image = selectedImage {
+                if viewModel.saveFailed {
+                    HStack {
+                        Text("Changes aren’t saved. Check free space.")
+                        Button("Retry") { viewModel.immediateSave() }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                }
+                if hasComposerImage {
                     HStack(spacing: 12) {
                         // Thumbnail. Decorative: the label beside it says an image is attached.
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 50, height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .accessibilityHidden(true)
+                        ComposerImagePreview(image: selectedImage, attachment: editingSession?.retainedImage)
+                            .id(selectedImageToken)
 
                         Text("Image attached")
                             .font(.subheadline)
@@ -302,6 +313,8 @@ struct ChatView: View {
                         // Remove button
                         Button {
                             withAnimation {
+                                editingSession?.retainedImage = nil
+                                editingSession?.removeImage = true
                                 clearSelectedImage()
                             }
                         } label: {
@@ -325,6 +338,7 @@ struct ChatView: View {
             }
             .background(Color.clear)
         }
+        .sheet(isPresented: $showModelManagement) { ModelSelectionView() }
         .sheet(isPresented: $isSharePresented, onDismiss: {
             shareText = ""
         }) {
@@ -340,8 +354,10 @@ struct ChatView: View {
         )
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
+            let request = imports.begin()
             Task {
                 let image = await loadAttachmentImage(from: newItem)
+                guard imports.isCurrent(request) else { return }
                 selectedPhotoItem = nil
                 guard let image else {
                     chatViewLogger.error("Failed to load image from picker item")
@@ -372,10 +388,14 @@ struct ChatView: View {
             allowedContentTypes: [.image],
             allowsMultipleSelection: false
         ) { result in
+            let request = imports.begin()
             Task {
                 do {
-                    try await handleFileImporterResult(result)
+                    let image = try await importedImage(result)
+                    guard imports.isCurrent(request) else { return }
+                    setSelectedImage(image)
                 } catch {
+                    guard imports.isCurrent(request) else { return }
                     presentError(error, title: String(localized: "File Import Failed", bundle: .appLocalized))
                 }
             }
@@ -428,7 +448,7 @@ struct ChatView: View {
             },
             onCancelEditing: cancelEditing,
             canSend: !viewModel.isBusy
-                && (selectedImage != nil || !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                && (hasComposerImage || !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
             isGenerating: viewModel.isGenerating,
             onCamera: {
                 showCameraCapture = true
@@ -505,137 +525,81 @@ struct ChatView: View {
         menuSafe {
             guard !viewModel.isBusy else { return }
 
-            let previousInputText = editingSession?.previousInputText ?? inputText
+            viewModel.scheduledRegenerationTask?.cancel()
+            let prior = editingSession
             editingSession = MessageEditingSession(
-                messageID: message.id,
-                messageOrder: message.order,
-                previousInputText: previousInputText
+                messageID: message.id, messageOrder: message.order,
+                previousInputText: prior?.previousInputText ?? inputText,
+                previousImage: prior == nil ? selectedImage : prior?.previousImage,
+                previousSearch: prior?.previousSearch ?? forceSearch,
+                retainedImage: message.attachments.first { $0.type == .image }
             )
+            clearSelectedImage()
+            forceSearch = false
             inputText = message.text
             composerFocusRequest += 1
         }
     }
 
     private func sendIfPossible() async {
-        // A regeneration that is still unwinding refuses new messages too.
         guard !viewModel.isBusy else { return }
-        let textToSend = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Check if we have an image to send
-        if let image = selectedImage {
-            // An image picked before switching to a text-only model stays in
-            // the composer; that model would answer without seeing it.
-            guard imageInputAvailable else {
-                presentError(
-                    ImageError.unsupportedByModel,
-                    title: String(localized: "Can't Send Image", bundle: .appLocalized)
-                )
-                return
-            }
-
-            let replacementText = textToSend.isEmpty ? ChatViewModel.defaultImagePrompt : textToSend
-            let draft = ComposerRestoreState(
-                text: inputText,
-                image: image,
-                forceSearch: forceSearch,
-                editingSession: editingSession
-            )
-            guard let editingCommit = commitEditingIfNeeded(replacementText: replacementText) else { return }
-
-            // Clear immediately for snappy feel, then send
-            inputText = ""
-            clearSelectedImage()
-
-            let sent = await viewModel.trySendWithImage(
-                text: replacementText,
-                image: image,
-                regenerateTitle: editingCommit.requiresTitleRegeneration,
-                editedUserMessageID: editingCommit.messageID
-            )
-            if !sent {
-                restoreComposer(draft, afterCommit: editingCommit)
-            }
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || hasComposerImage else { return }
+        if !viewModel.conversation.hasSuccessfulReply && !modelBackendBridge.canStartChat {
+            showModelManagement = true
             return
         }
-
-        // Normal text-only message
-        guard !textToSend.isEmpty else { return }
-        let draft = ComposerRestoreState(
-            text: inputText,
-            image: nil,
-            forceSearch: forceSearch,
-            editingSession: editingSession
-        )
-        guard let editingCommit = commitEditingIfNeeded(replacementText: textToSend) else { return }
-
-        let shouldSearch = forceSearch
-        let shouldDisableToolCalls = effectiveDisableToolCalls
-
-        // Clear input immediately for snappy feel, then send
-        inputText = ""
-        forceSearch = false
-
-        let sent = await viewModel.trySend(
-            userText: textToSend,
-            forceSearch: shouldSearch,
-            disableToolCalls: shouldDisableToolCalls,
-            regenerateTitle: editingCommit.requiresTitleRegeneration,
-            editedUserMessageID: editingCommit.messageID
-        )
-        if !sent {
-            restoreComposer(draft, afterCommit: editingCommit)
+        if hasComposerImage && !imageInputAvailable {
+            presentError(ImageError.unsupportedByModel, title: String(localized: "Can't Send Image", bundle: .appLocalized))
+            return
         }
-    }
-
-    /// Gives a refused message back to the composer, so the user doesn't lose what they typed.
-    /// An edit that was already committed stays an edit of the same message.
-    private func restoreComposer(_ draft: ComposerRestoreState, afterCommit commit: MessageEditingCommit) {
-        // Something typed while the refused send was waiting wins over the old draft.
-        if inputText.isEmpty {
+        let edit = editingSession
+        if let edit, viewModel.prepareEdit(messageID: edit.messageID) == nil {
+            editingSession = nil
+            errorAlert = ErrorAlert(title: String(localized: "Edit", bundle: .appLocalized),
+                                    message: String(localized: "The original message is gone. You can send this as a new message.", bundle: .appLocalized), retry: nil)
+            return
+        }
+        let draft = ComposerRestoreState(text: inputText, image: selectedImage, forceSearch: forceSearch, editingSession: edit)
+        let prompt = text.isEmpty ? ChatViewModel.defaultImagePrompt : text
+        let disableTools = effectiveDisableToolCalls
+        if edit != nil {
+            cancelEditing()
+        } else {
+            inputText = ""
+            clearSelectedImage()
+            forceSearch = false
+        }
+        let clearedToken = selectedImageToken
+        let sent: Bool
+        if let image = draft.image {
+            sent = await viewModel.trySendWithImage(text: prompt, image: image, editedUserMessageID: edit?.messageID)
+        } else {
+            sent = await viewModel.trySend(userText: prompt, forceSearch: draft.forceSearch,
+                                           disableToolCalls: disableTools, editedUserMessageID: edit?.messageID,
+                                           removeEditedImage: edit?.removeImage ?? false)
+        }
+        guard !sent else { return }
+        if let failure = viewModel.sendFailure {
+            errorAlert = ErrorAlert(title: String(localized: "Error", bundle: .appLocalized), message: failure, retry: nil)
+        }
+        if inputText == (edit?.previousInputText ?? ""), selectedImageToken == clearedToken, editingSession == nil {
+            editingSession = draft.editingSession
             inputText = draft.text
+            clearSelectedImage()
+            if let image = draft.image { setSelectedImage(image) }
+            forceSearch = draft.forceSearch && !forceSearchMustReset
         }
-        if selectedImage == nil, let image = draft.image {
-            setSelectedImage(image)
-        }
-        if draft.forceSearch && !forceSearchMustReset {
-            forceSearch = true
-        }
-        if editingSession == nil,
-           let previous = draft.editingSession,
-           let messageID = commit.messageID,
-           let message = viewModel.conversation.messages.first(where: { $0.id == messageID }) {
-            editingSession = MessageEditingSession(
-                messageID: messageID,
-                messageOrder: message.order,
-                previousInputText: previous.previousInputText
-            )
-        }
-        chatViewLogger.notice("Message was not sent; restored it to the composer")
     }
 
     private func cancelEditing() {
-        guard let editingSession else { return }
-        inputText = editingSession.previousInputText
-        self.editingSession = nil
+        guard let session = editingSession else { return }
+        editingSession = nil
+        inputText = session.previousInputText
+        clearSelectedImage()
+        if let image = session.previousImage { setSelectedImage(image) }
+        forceSearch = session.previousSearch && !forceSearchMustReset
         composerFocusRequest += 1
-    }
-
-    private func commitEditingIfNeeded(replacementText: String) -> MessageEditingCommit? {
-        guard let editingSession else {
-            return MessageEditingCommit(messageID: nil, requiresTitleRegeneration: false)
-        }
-        guard let rewind = viewModel.rewindForEditingUserMessage(
-            messageID: editingSession.messageID,
-            replacementText: replacementText
-        ) else {
-            return nil
-        }
-
-        self.editingSession = nil
-        return MessageEditingCommit(
-            messageID: rewind.messageID,
-            requiresTitleRegeneration: rewind.requiresTitleRegeneration
-        )
     }
 
     private func scrollToBottom(animated: Bool) {
@@ -669,7 +633,7 @@ struct ChatView: View {
 
     // MARK: - Image and File Handling
 
-    private func handleFileImporterResult(_ result: Result<[URL], Error>) async throws {
+    private func importedImage(_ result: Result<[URL], Error>) async throws -> UIImage {
         switch result {
         case .success(let urls):
             guard let url = urls.first else {
@@ -684,7 +648,7 @@ struct ChatView: View {
             guard let image = await AttachmentImageDecoder.thumbnail(from: url) else {
                 throw ImageError.invalidFormat
             }
-            setSelectedImage(image)
+            return image
         case .failure(let error):
             chatViewLogger.error("File importer failed: \(error.localizedDescription, privacy: .public)")
             throw error
@@ -703,12 +667,14 @@ struct ChatView: View {
     }
 
     private func setSelectedImage(_ image: UIImage) {
+        imports.invalidate()
         selectedImage = image
         selectedImageToken = UUID()
         forceSearch = false
     }
 
     private func clearSelectedImage() {
+        imports.invalidate()
         selectedImage = nil
         selectedImageToken = UUID()
     }
@@ -890,6 +856,28 @@ private struct CameraCapturePicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             parent.isPresented = false
+        }
+    }
+}
+
+private struct ComposerImagePreview: View {
+    let image: UIImage?
+    let attachment: MessageAttachment?
+    @State private var loaded: UIImage?
+
+    var body: some View {
+        Group {
+            if let preview = image ?? loaded {
+                Image(uiImage: preview).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo")
+            }
+        }
+        .frame(width: 50, height: 50)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityHidden(true)
+        .task(id: attachment?.id) {
+            if image == nil { loaded = await attachment?.loadImage() }
         }
     }
 }

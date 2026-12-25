@@ -78,18 +78,29 @@ extension ChatViewModel {
         let attachments: [AttachmentSnapshot]
     }
 
+    /// Older missing context may be skipped. Never silently omit the photo being asked about.
+    func currentImageURLs(before order: Int) -> [URL] {
+        guard let latest = conversation.messages.filter({ $0.role == .user && $0.order < order })
+            .max(by: { $0.order < $1.order }) else { return [] }
+        if let pendingEdit, pendingEdit.id == latest.id { return pendingEdit.images }
+        return latest.attachments.filter { $0.type == .image }.map(\.actualFileURL)
+    }
+
     private func messageSnapshots(upToOrderExclusive maxOrderExclusive: Int) -> [MessageSnapshot] {
         conversation.messages
             .filter { $0.order < maxOrderExclusive && $0.order >= 0 }
             .sortedByOrder
             .map { message in
-                let attachmentSnapshots = message.attachments.map { attachment in
+                let edit = pendingEdit?.id == message.id ? pendingEdit : nil
+                let attachmentSnapshots = edit?.images.map {
+                    AttachmentSnapshot(type: .image, actualFileURL: $0)
+                } ?? message.attachments.map { attachment in
                     AttachmentSnapshot(type: attachment.type, actualFileURL: attachment.actualFileURL)
                 }
                 return MessageSnapshot(
                     order: message.order,
                     role: message.role,
-                    text: message.text,
+                    text: edit?.text ?? message.text,
                     isReasoningMode: message.isReasoningMode,
                     finalAnswer: message.finalAnswer,
                     isFinal: message.isFinal,

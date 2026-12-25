@@ -55,6 +55,7 @@ extension ChatViewModel {
         let reset: StreamResetState
         let webSearchBridge: AppWebSearchToolBridge?
         let backendRequest: StreamBackendRequest
+        let requestedModelID: String?
 
         var target: Message { reset.target }
     }
@@ -62,6 +63,7 @@ extension ChatViewModel {
     struct StreamConsumptionResult {
         var cumulativeText = ""
         var wroteAny = false
+        var reachedOutputLimit = false
         var outcome: StreamOutcome = .succeeded
     }
 

@@ -8,6 +8,27 @@ import Synchronization
 
 // swiftlint:disable force_try
 nonisolated enum SharedRegexes {
+    /// Fenced code blocks (``` or ~~~, closed by the same fence or the end of the text) and
+    /// inline code spans.
+    static let markdownCode = try! NSRegularExpression(
+        pattern: #"(?m)^[ \t]*(`{3,}|~{3,})[^\n]*[\s\S]*?(?:\n[ \t]*\1[ \t]*$|\z)|`[^`\n]+`"#,
+        options: []
+    )
+
+    /// Match paired tags even across code, ignoring literal tags inside it. Only mask
+    /// opening angle brackets so all UTF-16 ranges still refer to the original text.
+    static func tagMatches(_ regex: NSRegularExpression, in text: String) -> [NSTextCheckingResult] {
+        let range = NSRange(text.startIndex..., in: text)
+        guard text.contains("`") || text.contains("~") else {
+            return regex.matches(in: text, range: range)
+        }
+        let masked = NSMutableString(string: text)
+        for span in markdownCode.matches(in: text, range: range) {
+            masked.replaceOccurrences(of: "<", with: " ", options: .literal, range: span.range)
+        }
+        return regex.matches(in: masked as String, range: range)
+    }
+
     /// Matches `<sources>...</sources>` blocks (case-insensitive, multiline).
     static let sourcesBlock = try! NSRegularExpression(
         pattern: #"<sources>(.*?)</sources>"#,
@@ -88,14 +109,7 @@ nonisolated enum SharedRegexes {
 extension String {
     /// Removes every `<sources>…</sources>` block and trims surrounding whitespace.
     nonisolated func removingSourcesBlocks() -> String {
-        // Most text has no sources block, so skip the regex scan entirely.
-        guard range(of: "<sources>", options: .caseInsensitive) != nil else {
-            return trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let range = NSRange(location: 0, length: (self as NSString).length)
-        return SharedRegexes.sourcesBlock
-            .stringByReplacingMatches(in: self, options: [], range: range, withTemplate: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        extractSourcesBlocks().visible
     }
 
     // Returns the visible text with all <sources>…</sources> blocks removed,
@@ -107,12 +121,10 @@ extension String {
         }
         let regex = SharedRegexes.sourcesBlock
         let ns = self as NSString
-        let fullRange = NSRange(location: 0, length: ns.length)
-
         var sourcesParts: [String] = []
 
         // Find all matches; collect content forward then remove tags backward
-        let matches = regex.matches(in: self, options: [], range: fullRange)
+        let matches = SharedRegexes.tagMatches(regex, in: self)
         for match in matches where match.numberOfRanges >= 2 {
             let content = ns.substring(with: match.range(at: 1))
             if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

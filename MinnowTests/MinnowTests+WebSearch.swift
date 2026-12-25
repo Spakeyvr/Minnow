@@ -163,7 +163,7 @@ extension MinnowTests {
         #expect(payload["auto_parameters"] as? Bool == true)
         #expect(payload["include_answer"] as? Bool == false)
         #expect(payload["include_raw_content"] as? Bool == false)
-        #expect(payload["include_favicon"] as? Bool == true)
+        #expect(payload["include_favicon"] as? Bool == false)
         #expect(payload["include_usage"] as? Bool == true)
     }
 

@@ -118,7 +118,7 @@ extension MinnowTests {
 
         // The empty retry put back the old reply, its sources and timings included.
         #expect(reply.text == "First answer.")
-        #expect(reply.generationError == nil)
+        #expect(reply.generationError?.contains("empty response") == true)
         #expect(reply.searchInvocations?.first?.query == "earlier search")
         #expect(reply.generationStartedAt == startedAt)
         #expect(reply.generationBackend == backend)
@@ -194,5 +194,18 @@ extension MinnowTests {
         #expect(OnDeviceLLMGenerator.unavailableMessage(for: .unavailable(.deviceNotEligible)).contains("Manage Models"))
         #expect(OnDeviceLLMGenerator.unavailableMessage(for: .unavailable(.appleIntelligenceNotEnabled)).contains("turned off"))
         #expect(OnDeviceLLMGenerator.unavailableMessage(for: .unavailable(.modelNotReady)).contains("getting ready"))
+    }
+}
+
+extension MinnowTests {
+    @Test func lengthStopWarnsAboutTruncationWithoutLosingPartialText() async throws {
+        let metrics = GenerationMetrics(promptTokenCount: 9, cachedPromptTokenCount: 0,
+            promptTime: 1, outputTokenCount: 10, decodeTime: 1, timeToFirstToken: 1,
+            reachedOutputLimit: true)
+        let vm = try makeViewModel(generator: UsageReportingGenerator(metrics: metrics))
+        await vm.send(userText: "Hi")
+        let answer = try #require(vm.conversation.messages.first { $0.role == .assistant })
+        #expect(answer.text == "The sign says OPEN.")
+        #expect(answer.generationError?.contains("Output limit") == true)
     }
 }

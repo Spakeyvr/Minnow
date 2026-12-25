@@ -99,6 +99,8 @@ extension MLXModelManager {
         private let descriptionValue: String.LocalizationValue
         let contextLength: Int
         var isAvailable: Bool
+        var hasInstalledFiles = false
+        var canDelete: Bool { isAvailable || hasInstalledFiles }
         let supportsReasoning: Bool
         let supportsNativeImages: Bool
         let requiredProcessorClass: String?

@@ -9,9 +9,9 @@ import Foundation
 import SwiftData
 import os
 
-struct UserMessageEditRewindResult: Equatable {
+struct UserMessageEditPreview: Equatable {
     let messageID: UUID
-    let restoredText: String
+    let originalText: String
     let requiresTitleRegeneration: Bool
 }
 
@@ -45,75 +45,9 @@ extension ChatViewModel {
         guard isActive, !Task.isCancelled, await waitForStreamToFinish(),
               isActive, !Task.isCancelled, !isGenerating else { return }
 
-        guard let index = conversation.messages.firstIndex(where: { $0.id == messageID }) else {
-            logger.warning("Regenerate failed: message not found")
-            return
-        }
-        // Force SwiftData fault resolution before async boundaries
-        let messageRole = conversation.messages[index].role
-        let messageOrder = conversation.messages[index].order
-
-        guard messageRole == .assistant else {
-            logger.warning("Regenerate failed: message is not an assistant message")
-            return
-        }
-
-        logger.debug("Starting regeneration for message order \(messageOrder, privacy: .public)")
-
-        deleteMessages(after: messageOrder)
-        renumberMessagesByOrder()
-
-        guard let updatedIndex = conversation.messages.firstIndex(where: { $0.id == messageID }) else {
-            logger.error("Target message disappeared after renumbering")
-            return
-        }
-        let updatedOrder = conversation.messages[updatedIndex].order
-
-        conversation.lastUpdated = Date()
-        immediateSave()
-
-        // CRITICAL FIX (Bug 2): Use updatedOrder (post-renumber) instead of stale messageOrder
-        let precedingUserMessage = conversation.messages
-            .filter { $0.role == .user && $0.order < updatedOrder }
-            .sortedByOrder
-            .last
-
-        let shouldUseReasoning = resolvedReasoningMode(for: precedingUserMessage)
-
-        guard isActive, !Task.isCancelled else {
-            logger.warning("Regenerate cancelled after reasoning evaluation")
-            return
-        }
-
-        // CRITICAL FIX: Look up by ID, not index; SwiftData can reorder the array between lookups.
-        guard let targetMessage = conversation.messages.first(where: { $0.id == messageID }) else {
-            logger.error("Target message disappeared before applying reasoning mode")
-            return
-        }
-
-        targetMessage.promptSnapshot = nil
-        conversation.lastUpdated = Date()
-        immediateSave()
-        invalidateMLXConversationSession(reason: "regenerate_after_assistant")
-
-        // basedOnHistoryUpTo is exclusive, so the prompt excludes this assistant
-        // message itself while including all preceding user messages.
-        await streamAssistant(
-            into: targetMessage,
-            basedOnHistoryUpTo: targetMessage.order,
-            disableWebSearch: answersImageMessage(targetMessage),
-            reasoningMode: shouldUseReasoning
-        )
-        logger.debug("Regeneration completed for message order \(messageOrder, privacy: .public)")
-    }
-
-    private func deleteMessages(after order: Int) {
-        let messagesToDelete = conversation.messages.filter { $0.order > order }
-        let idsToDelete = Set(messagesToDelete.map(\.id))
-        conversation.messages.removeAll { idsToDelete.contains($0.id) }
-        for message in messagesToDelete {
-            context.delete(message)
-        }
+        guard let reply = conversation.messages.first(where: { $0.id == messageID && $0.role == .assistant }) else { return }
+        let question = precedingQuestion(for: reply)
+        await replaceReply(reply, instruction: nil, reasoning: resolvedReasoningMode(for: question))
     }
 
     func regenerateReplacingAssistant(messageID: UUID, instruction: String) async {
@@ -125,103 +59,116 @@ extension ChatViewModel {
         guard isActive, !Task.isCancelled, await waitForStreamToFinish(),
               isActive, !Task.isCancelled, !isGenerating else { return }
 
-        guard let index = conversation.messages.firstIndex(where: { $0.id == messageID }) else {
-            logger.warning("Regenerate with instruction failed: message not found")
-            return
-        }
-        // Force SwiftData fault resolution before async boundaries
-        let messageRole = conversation.messages[index].role
-
-        guard messageRole == .assistant else {
-            logger.warning("Regenerate with instruction failed: message is not an assistant message")
-            return
-        }
-
-        logger.debug("Starting regeneration with custom instruction")
-
+        guard let reply = conversation.messages.first(where: { $0.id == messageID && $0.role == .assistant }) else { return }
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        await replaceReply(reply, instruction: trimmed, reasoning: resolvedReasoningMode(for: trimmed))
+    }
 
-        let shouldUseReasoning = resolvedReasoningMode(for: trimmed)
+    private func precedingQuestion(for reply: Message) -> Message? {
+        conversation.messages.filter { $0.role == .user && $0.order < reply.order }
+            .max { $0.order < $1.order }
+    }
 
-        guard isActive, !Task.isCancelled else {
-            logger.warning("Regenerate with instruction cancelled after reasoning evaluation")
-            return
+    /// Keep a durable answer and all subsequent turns intact until the replacement succeeds.
+    /// The unattached candidate shares the row ID for rendering, never for insertion.
+    private func replaceReply(_ reply: Message, instruction: String?, reasoning: Bool) async {
+        let candidate = Message(id: reply.id, role: .assistant, text: "", order: reply.order)
+        candidate.restore(reply.regenerationSnapshot())
+        streamingState.replacement = candidate
+        defer { streamingState.replacement = nil }
+        invalidateMLXConversationSession(reason: "regenerate")
+        let outcome = await streamAssistant(
+            into: candidate,
+            basedOnHistoryUpTo: reply.order,
+            additionalUserInstruction: instruction,
+            disableWebSearch: precedingQuestion(for: reply)?.attachments.isEmpty == false,
+            reasoningMode: reasoning
+        )
+        if outcome != .succeeded {
+            invalidateMLXConversationSession(reason: "regeneration_discarded")
         }
-
-        guard let targetMessage = conversation.messages.first(where: { $0.id == messageID }) else {
-            logger.error("Target message disappeared after reasoning evaluation")
-            return
+        guard outcome != .cancelled, !reply.isDeleted,
+              conversation.messages.contains(where: { $0 === reply }) else { return }
+        if outcome == .succeeded {
+            reply.restore(candidate.regenerationSnapshot())
+            reply.promptSnapshot = nil
+        } else {
+            reply.generationError = candidate.generationError
         }
-        targetMessage.promptSnapshot = nil
+        reply.markAsComplete()
         conversation.lastUpdated = Date()
         immediateSave()
-        invalidateMLXConversationSession(reason: "regenerate_with_instruction")
+    }
 
-        // Do NOT insert a new user message; the instruction is passed transiently only.
-        await streamAssistant(
-            into: targetMessage,
-            basedOnHistoryUpTo: targetMessage.order,
-            additionalUserInstruction: trimmed,
-            disableWebSearch: answersImageMessage(targetMessage),
-            reasoningMode: shouldUseReasoning
+    /// Validating an edit must never mutate the original chat.
+    func prepareEdit(messageID: UUID) -> UserMessageEditPreview? {
+        guard !isBusy, let message = conversation.messages.first(where: {
+            $0.id == messageID && $0.role == .user
+        }) else { return nil }
+        return UserMessageEditPreview(
+            messageID: message.id,
+            originalText: message.text,
+            requiresTitleRegeneration: conversation.hasAutoGeneratedTitle &&
+                !conversation.messages.contains { $0.role == .user && $0.order < message.order }
         )
     }
 
-    /// Image turns are answered without web search (see `sendWithImage`), so a
-    /// regenerated reply to one must not search either.
-    private func answersImageMessage(_ reply: Message) -> Bool {
-        let question = conversation.messages
-            .filter { $0.role == .user && $0.order < reply.order }
-            .max { $0.order < $1.order }
-        return question?.attachments.isEmpty == false
-    }
-
-    @discardableResult
-    func rewindForEditingUserMessage(
-        messageID: UUID,
-        replacementText: String? = nil
-    ) -> UserMessageEditRewindResult? {
-        guard !isGenerating, !isRegenerating else {
-            logger.warning("Edit failed: generation is in progress")
-            return nil
+    /// Build a proposed turn outside SwiftData. Only a successful reply commits the edit.
+    func submitEdit(
+        id: UUID, text: String, imageURL: URL?, removeImage: Bool,
+        forceSearch: Bool, disableTools: Bool, generationID: UUID
+    ) async -> Bool {
+        guard let question = conversation.messages.first(where: { $0.id == id && $0.role == .user }),
+              isGenerationActive(generationID) else { return false }
+        let next = conversation.messages.filter { $0.order > question.order }.min { $0.order < $1.order }
+        let original = next?.role == .assistant ? next : nil
+        let images = imageURL.map { [$0] } ?? (removeImage ? [] : question.attachments.filter { $0.type == .image }.map(\.actualFileURL))
+        let searches = forceSearch && images.isEmpty
+        let candidate = Message(id: original?.id ?? UUID(), role: .assistant, text: "",
+                                order: question.order + 1, searchQuery: searches ? text : nil,
+                                requiresWebSearch: searches)
+        pendingEdit = PendingEdit(id: id, text: text, images: images)
+        streamingState.replacement = candidate
+        defer {
+            pendingEdit = nil
+            streamingState.replacement = nil
         }
-
-        guard let message = conversation.messages.first(where: { $0.id == messageID }) else {
-            logger.warning("Edit failed: message not found")
-            return nil
+        invalidateMLXConversationSession(reason: "edit")
+        let outcome = await streamAssistant(
+            into: candidate, basedOnHistoryUpTo: candidate.order,
+            additionalUserInstruction: searches ? Self.searchInstruction : nil,
+            disableWebSearch: disableTools || !images.isEmpty,
+            reasoningMode: resolvedReasoningMode(for: text), generationID: generationID
+        )
+        guard outcome == .succeeded, isGenerationActive(generationID), !question.isDeleted,
+              original?.isDeleted != true else {
+            sendFailure = candidate.generationError
+            invalidateMLXConversationSession(reason: "edit_discarded")
+            return false
         }
-
-        guard message.role == .user else {
-            logger.warning("Edit failed: message is not a user message")
-            return nil
+        question.text = text
+        if imageURL != nil || removeImage { replaceImages(on: question, with: imageURL) }
+        if let original {
+            original.restore(candidate.regenerationSnapshot())
+            original.promptSnapshot = nil
+            original.markAsComplete()
+        } else {
+            for later in conversation.messages where later.order > question.order {
+                later.order += 1
+            }
+            conversation.messages.append(candidate)
         }
-
-        let restoredText = message.text
-        let isFirstUserMessage = !conversation.messages.contains {
-            $0.role == .user && $0.order < message.order
-        }
-        let requiresTitleRegeneration = isFirstUserMessage && conversation.hasAutoGeneratedTitle
-        cancelAutoNaming()
-        deleteMessages(after: message.order)
-        if let replacementText {
-            message.text = replacementText
-        }
-
-        renumberMessagesByOrder()
-        if requiresTitleRegeneration {
+        let rename = conversation.hasAutoGeneratedTitle &&
+            !conversation.messages.contains { $0.role == .user && $0.order < question.order }
+        if rename {
             conversation.title = String(localized: "New Chat", bundle: .appLocalized)
             conversation.hasAutoGeneratedTitle = false
         }
         conversation.lastUpdated = Date()
         immediateSave()
-        invalidateMLXConversationSession(reason: "rewind_for_user_message_edit")
-
-        return UserMessageEditRewindResult(
-            messageID: message.id,
-            restoredText: restoredText,
-            requiresTitleRegeneration: requiresTitleRegeneration
-        )
+        scheduleAutoNamingIfNeeded(rename)
+        return true
     }
 
     /// Deletes one message, stopping its reply first if it is still streaming.
@@ -243,7 +190,7 @@ extension ChatViewModel {
 
     // MARK: - Private Helpers
 
-    /// A regeneration replaces the reply it targets and deletes what follows, so it must
+    /// A regeneration replaces the reply it targets, so it must
     /// not wait on (and then force-cancel) a turn it doesn't own. Stopping a reply clears
     /// `isGenerating` at once, so a regeneration right after Stop still proceeds and
     /// waits for that reply to unwind.

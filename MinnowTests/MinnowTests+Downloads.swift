@@ -334,8 +334,10 @@ extension MinnowTests {
         let otherModel = Descriptor(id: "other/model/a", destinationPath: "/tmp/other/a.download", remoteURL: nil)
         #expect(registry.isAdoptable(taskID: 12, isLive: true, existing: otherModel, requested: otherModel))
 
-        registry.endPrefixCancel(sequence)
-        #expect(registry.isAdoptable(taskID: 10, isLive: true, existing: descriptor, requested: descriptor))
+        // Completing the cancellation callback doesn't revive the old transfer.
+        _ = registry.beginPrefixCancel("other/model/")
+        #expect(!registry.isAdoptable(taskID: 10, isLive: true, existing: descriptor, requested: descriptor))
+        #expect(registry.isAdoptable(taskID: 11, isLive: true, existing: descriptor, requested: descriptor))
     }
 
     @Test func onlyLiveTasksForTheSameFileAndURLAreAdopted() {

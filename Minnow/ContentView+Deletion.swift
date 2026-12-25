@@ -33,9 +33,12 @@ extension ContentView {
 
     func scheduleAttachmentStorageCleanup(excludingConversationIDs excludedConversationIDs: Set<UUID> = []) {
         attachmentCleanupTask?.cancel()
+        // A successful fetch from a temporary store cannot identify disk orphans.
+        guard PersistentStoreRecovery.canSweepAttachments(in: modelContext) else { return }
         attachmentCleanupTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
+            // Unsaved attachment removals can still be referenced by the durable store.
+            guard !Task.isCancelled, !modelContext.hasChanges else { return }
 
             // A failed fetch must skip cleanup: an empty set would delete every image.
             guard let referencedURLs = try? MessageAttachment.referencedFileURLs(

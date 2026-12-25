@@ -43,7 +43,21 @@ final class ChatViewModel: ObservableObject {
 
     /// Unsent composer contents. Kept here rather than in ChatView so they survive the view
     /// being rebuilt, e.g. when a size-class change swaps the iPhone drawer for the split view.
-    var composerDraft = ComposerDraft()
+    var composerDraft: ComposerDraft {
+        get { conversation.draft }
+        set { conversation.draft = newValue }
+    }
+    @Published var saveFailed = false {
+        didSet { conversation.lastSaveFailed = saveFailed }
+    }
+    var saveContext: (ModelContext) throws -> Void = { try $0.save() }
+    struct PendingEdit {
+        let id: UUID
+        let text: String
+        let images: [URL]
+    }
+    var pendingEdit: PendingEdit?
+    var sendFailure: String?
 
     /// Regeneration lock to prevent concurrent regenerations. Published because `send` refuses
     /// new messages while it is set, so the composer can show that it can't send yet.
@@ -120,6 +134,7 @@ final class ChatViewModel: ObservableObject {
         self.conversation = conversation
         self.canPromoteDraft = conversation.modelContext == nil
         self.streamingState = ChatStreamingState()
+        self.saveFailed = conversation.lastSaveFailed && context.hasChanges
 
         if observesAPIKeyChanges {
             loadTavilyAPIKey()

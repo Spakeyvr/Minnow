@@ -166,6 +166,7 @@ struct CopyFeedbackButton<Content: View>: View {
     }
 
     private func copy() {
+        guard !text.isEmpty else { return }
         UIPasteboard.general.string = text
         AppHaptics.impact(.light)
         copyFeedback?.cancel()
@@ -389,6 +390,10 @@ enum MarkdownInlineRenderer {
     /// Removes image syntax and link reference definitions, which the inline-only
     /// parser would otherwise surface as literal text.
     static func sanitizedSource(_ markdown: String) -> String {
+        ChatViewModel.transformingProse(in: markdown, sanitizeImages)
+    }
+
+    private static func sanitizeImages(_ markdown: String) -> String {
         var text = markdown
         if text.contains("![") {
             text = SharedRegexes.markdownInlineImage.stringByReplacingMatches(

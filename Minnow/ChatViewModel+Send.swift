@@ -11,6 +11,8 @@ import os
 
 extension ChatViewModel {
 
+    static let searchInstruction = "You must call the webSearch tool before answering. Search for current information about this request first, then answer using the tool results."
+
     // MARK: - Chat flow
 
     func send(
@@ -37,26 +39,30 @@ extension ChatViewModel {
         forceSearch: Bool = false,
         disableToolCalls: Bool = false,
         regenerateTitle: Bool = false,
-        editedUserMessageID: UUID? = nil
+        editedUserMessageID: UUID? = nil,
+        removeEditedImage: Bool = false
     ) async -> Bool {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
         guard beginUserTurn() else { return false }
-        return await runTurn { generationID in
+        var accepted = false
+        let started = await runTurn { generationID in
+            if let editedUserMessageID {
+                accepted = await self.submitEdit(
+                    id: editedUserMessageID, text: trimmed, imageURL: nil,
+                    removeImage: removeEditedImage, forceSearch: forceSearch,
+                    disableTools: disableToolCalls, generationID: generationID
+                )
+                return
+            }
             let shouldUseReasoning = self.resolvedReasoningMode(for: trimmed)
 
             guard self.isGenerationActive(generationID) else { return }
 
-            guard let turn = self.prepareUserMessageForSend(
-                trimmed,
-                forceAutoNaming: regenerateTitle,
-                replacingMessageID: editedUserMessageID
-            ) else { return }
-            // Editing only the text of an image message keeps its image, and image
-            // turns are answered without web search (see `sendWithImage`).
-            let answersImage = !turn.message.attachments.isEmpty
-            let searches = forceSearch && !answersImage
+            let turn = self.appendUserMessage(trimmed, forceAutoNaming: regenerateTitle)
+            accepted = true
+            let searches = forceSearch
             let assistantMsg = self.appendAssistantPlaceholder(
                 isReasoningMode: shouldUseReasoning,
                 searchQuery: searches ? trimmed : nil,
@@ -66,23 +72,25 @@ extension ChatViewModel {
             guard self.isGenerationActive(generationID) else { return }
 
             let searchInstruction = searches
-                ? "You must call the webSearch tool before answering. Search for current information about this request first, then answer using the tool results."
+                ? Self.searchInstruction
                 : nil
             await self.streamAssistant(
                 into: assistantMsg,
                 basedOnHistoryUpTo: assistantMsg.order,
                 additionalUserInstruction: searchInstruction,
-                disableWebSearch: disableToolCalls || answersImage,
+                disableWebSearch: disableToolCalls,
                 generationID: generationID
             )
 
             guard self.isGenerationActive(generationID) else { return }
             self.scheduleAutoNamingIfNeeded(turn.needsAutoNaming)
         }
+        return started && accepted
     }
 
     /// Checks shared by text and image sends before a turn starts.
     internal func beginUserTurn() -> Bool {
+        sendFailure = nil
         guard !isRegenerating else {
             logger.notice("Send refused: a regeneration is in progress")
             return false
@@ -131,28 +139,6 @@ extension ChatViewModel {
         let needsAutoNaming = needsAutoNaming(force: forceAutoNaming)
 
         return (userMsg, needsAutoNaming)
-    }
-
-    internal func prepareUserMessageForSend(
-        _ text: String,
-        forceAutoNaming: Bool = false,
-        replacingMessageID: UUID? = nil
-    ) -> (message: Message, needsAutoNaming: Bool)? {
-        guard let replacingMessageID else {
-            return appendUserMessage(text, forceAutoNaming: forceAutoNaming)
-        }
-
-        guard let userMessage = conversation.messages.first(where: {
-            $0.id == replacingMessageID && $0.role == .user
-        }) else {
-            logger.warning("Edited user message disappeared before send")
-            return nil
-        }
-
-        userMessage.text = text
-        userMessage.isFinal = true
-
-        return (userMessage, needsAutoNaming(force: forceAutoNaming))
     }
 
     internal func appendAssistantPlaceholder(

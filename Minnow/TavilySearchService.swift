@@ -220,7 +220,7 @@ actor TavilySearchService: WebSearchProviding {
             "max_results": resultLimit,
             "include_answer": false,
             "include_raw_content": false,
-            "include_favicon": true,
+            "include_favicon": false,
             "include_usage": true,
             "auto_parameters": true
         ]
@@ -343,7 +343,7 @@ actor TavilySearchService: WebSearchProviding {
                 snippet: compactWhitespace(result.content) ?? "",
                 score: result.score,
                 publishedDate: compactWhitespace(result.publishedDate),
-                faviconURL: result.favicon
+                faviconURL: nil
             )
             guard source.resolvedURL != nil,
                   seenURLs.insert(normalizedURL(result.url)).inserted else { return nil }

@@ -17,6 +17,12 @@ actor ImageStore {
     private let nativeInferenceMaxDimension: CGFloat = 336
     private let cleanupProtectionWindow: TimeInterval = 15
     private let attachmentsDirectory: URL
+    // Edited photos can wait on generation much longer than the ordinary cleanup window.
+    private var stagedImages: Set<URL> = []
+
+    func finishStaging(_ url: URL) {
+        stagedImages.remove(url)
+    }
 
     /// Stores attachments in `attachmentsDirectory`. The app uses `shared`, which
     /// writes to `Documents/Attachments`; tests pass a temporary directory.
@@ -31,7 +37,7 @@ actor ImageStore {
     }
 
     // Save the canonical attachment image used by UI/history/Vision fallback.
-    func save(image: UIImage, maxDimension: CGFloat = 1200, jpegQuality: CGFloat = 0.75) async throws -> URL {
+    func save(image: UIImage, maxDimension: CGFloat = 1200, jpegQuality: CGFloat = 0.75, staged: Bool = false) async throws -> URL {
         // Validate input dimensions and scale
         guard image.size.width > 0 && image.size.height > 0 && image.scale > 0 else {
             logger.error("Error: Cannot save image with invalid dimensions or scale: \(image.size.width)x\(image.size.height) @ \(image.scale)x")
@@ -60,6 +66,7 @@ actor ImageStore {
 
         do {
             try write(data, to: url)
+            if staged { stagedImages.insert(url) }
             logger.info("Image saved: \(url.lastPathComponent) (\(data.count) bytes)")
             return url
         } catch {
@@ -149,7 +156,8 @@ actor ImageStore {
         // Match by file name: on device the directory listing can spell the
         // container path differently (/private/var vs /var), so whole-URL
         // comparison treated every saved image as orphaned.
-        let referencedNames = Set(referencedURLs.map(\.lastPathComponent))
+        let protectedURLs = referencedURLs.union(stagedImages)
+        let referencedNames = Set(protectedURLs.map(\.lastPathComponent))
 
         for fileURL in canonicalContents where fileURL.pathExtension == "jpg" {
             if !referencedNames.contains(fileURL.lastPathComponent) {
@@ -164,7 +172,7 @@ actor ImageStore {
         }
 
         let expectedInferenceNames = Set(
-            referencedURLs.map {
+            protectedURLs.map {
                 inferenceFileName(for: $0, maxDimension: nativeInferenceMaxDimension)
             }
         )

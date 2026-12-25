@@ -119,7 +119,9 @@ class ModelBackendBridge: ObservableObject {
         manager.$currentModel
             .compactMap { $0?.id }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] id in
+            .sink { [weak self, weak manager] id in
+                // A queued notification may belong to a chat we just left.
+                guard manager?.currentModel?.id == id else { return }
                 self?.selectedModelID = id
             }
             .store(in: &managerCancellables)
@@ -341,8 +343,18 @@ class ModelBackendBridge: ObservableObject {
         } ?? false
     }
 
+    var canStartChat: Bool {
+        switch selectedBackend {
+        case .foundationModels: return foundationModelsAvailable
+        case .mlx: return selectedLocalModel?.isAvailable == true
+        }
+    }
+
     var foundationModelsAvailable: Bool {
-        SystemLanguageModel.default.availability == .available
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-test-apple-unavailable") { return false }
+        #endif
+        return SystemLanguageModel.default.availability == .available
     }
 
     /// Tokens the Apple Intelligence model can hold in one request, including

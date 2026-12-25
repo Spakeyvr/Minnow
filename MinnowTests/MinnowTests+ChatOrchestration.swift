@@ -176,7 +176,7 @@ extension MinnowTests {
 
     @Test func messageSentDuringADelayedRegenerationCancelsItAndIsKept() async throws {
         let viewModel = try makeViewModel(generator: CapturingFoundationGenerator())
-        _ = try #require(viewModel.prepareUserMessageForSend("First question"))
+        _ = viewModel.appendUserMessage("First question")
         let reply = viewModel.appendAssistantPlaceholder(isReasoningMode: false)
         reply.text = "Existing answer"
         reply.markAsComplete()
@@ -195,7 +195,7 @@ extension MinnowTests {
 
     @Test func regenerationRequestedWhileAReplyStreamsLeavesThatReplyRunning() async throws {
         let viewModel = try makeViewModel(generator: BlockingLLMGenerator())
-        _ = try #require(viewModel.prepareUserMessageForSend("First"))
+        _ = viewModel.appendUserMessage("First")
         let earlierReply = viewModel.appendAssistantPlaceholder(isReasoningMode: false)
         earlierReply.text = "Earlier answer"
         earlierReply.markAsComplete()

@@ -34,20 +34,7 @@ extension ChatViewModel {
             // so it cannot interleave with immediateSave() or a newer task; the
             // unconditional nil-out below can only clear this task.
             guard !Task.isCancelled else { return }
-            do {
-                try self.context.save()
-                self.saveCount = 0
-            } catch {
-                self.logger.error("Failed to save context: \((error as NSError).localizedDescription, privacy: .public)")
-                // Retry once more immediately on failure; log a second failure
-                // instead of discarding it, so persistent save breakage (disk
-                // full, store corruption mid-session) is visible in Console.
-                do {
-                    try self.context.save()
-                } catch {
-                    self.logger.error("Coalesced save retry failed: \((error as NSError).localizedDescription, privacy: .public)")
-                }
-            }
+            if !self.persistChanges() { self.persistChanges() }
             self.pendingSaveTask = nil
         }
     }
@@ -65,11 +52,37 @@ extension ChatViewModel {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         saveCount = 0
+        persistChanges()
+    }
+
+    @discardableResult
+    private func persistChanges() -> Bool {
         do {
-            try context.save()
+            try saveContext(context)
+            saveCount = 0
+            if saveFailed { saveFailed = false }
+            return true
         } catch {
-            logger.error("Failed to immediately save context: \((error as NSError).localizedDescription, privacy: .public)")
+            logger.error("Could not save chat: \(error.localizedDescription, privacy: .public)")
+            if !saveFailed { saveFailed = true }
+            return false
         }
+    }
+
+    /// Called only when opening a saved chat, never when recreating its view.
+    func recoverInterruptedReplies() {
+        let abandoned = conversation.messages.filter { $0.role == .assistant && !$0.isFinal }
+        guard !isBusy, !abandoned.isEmpty else { return }
+        for message in abandoned {
+            if message.requiresWebSearch == true && message.searchInvocations?.contains(where: { $0.succeeded }) != true {
+                message.text = ""
+                message.finalAnswer = nil
+                message.reasoning = nil
+            }
+            message.generationError = String(localized: "Reply interrupted. Try again.", bundle: .appLocalized)
+            message.markAsComplete()
+        }
+        immediateSave()
     }
 
     /// Flushes coalesced changes before the view model is discarded (deinit

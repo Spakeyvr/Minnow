@@ -107,57 +107,56 @@ nonisolated final class BackgroundModelDownloadSession: NSObject, @unchecked Sen
     /// The background session keeps these tasks alive even when no in-process
     /// continuation is currently waiting for a particular file.
     func prepareDownloads(_ downloads: [PreparedDownload]) async {
-        guard !downloads.isEmpty else { return }
-
-        await withCheckedContinuation { continuation in
-            session.getAllTasks { [weak self] tasks in
-                guard let self else {
-                    continuation.resume()
-                    return
-                }
-
-                for download in downloads {
-                    guard !FileManager.default.fileExists(
-                        atPath: download.destinationURL.path
-                    ) else {
-                        continue
-                    }
-
-                    let descriptor = TransferDescriptor(
-                        id: download.transferID,
-                        destinationPath: download.destinationURL.path,
-                        remoteURL: download.remoteURL.absoluteString
-                    )
-
-                    if let existing = self.adoptableTask(in: tasks, for: descriptor) {
-                        self.withRegistry {
-                            $0.setProgressObserver(
-                                download.onProgress,
-                                taskID: existing.task.taskIdentifier,
-                                descriptor: existing.descriptor
-                            )
-                        }
-                        if existing.task.state == .suspended {
-                            existing.task.resume()
-                        }
-                        continue
-                    }
-
-                    guard let task = self.makeTask(remoteURL: download.remoteURL, descriptor: descriptor) else {
-                        continue
-                    }
-                    self.withRegistry {
-                        $0.setProgressObserver(
-                            download.onProgress,
-                            taskID: task.taskIdentifier,
-                            descriptor: descriptor
-                        )
-                    }
-                    task.resume()
-                }
-
-                continuation.resume()
+        guard !downloads.isEmpty, !Task.isCancelled else { return }
+        // Capture the run before yielding. The task list can arrive after a cancel and restart.
+        let sequence = withRegistry { $0.cancelSequence }
+        let tasks: [URLSessionTask] = await withCheckedContinuation { continuation in
+            session.getAllTasks { continuation.resume(returning: $0) }
+        }
+        for download in downloads {
+            guard !Task.isCancelled,
+                  withRegistry({ $0.isCurrent(sequence, for: download.transferID) }) else { continue }
+            guard !FileManager.default.fileExists(
+                atPath: download.destinationURL.path
+            ) else {
+                continue
             }
+
+            let descriptor = TransferDescriptor(
+                id: download.transferID,
+                destinationPath: download.destinationURL.path,
+                remoteURL: download.remoteURL.absoluteString
+            )
+
+            if let existing = self.adoptableTask(in: tasks, for: descriptor) {
+                self.withRegistry {
+                    $0.setProgressObserver(
+                        download.onProgress,
+                        taskID: existing.task.taskIdentifier,
+                        descriptor: existing.descriptor
+                    )
+                }
+                if !Task.isCancelled && existing.task.state == .suspended && withRegistry({ $0.isCurrent(sequence, for: descriptor.id) }) {
+                    existing.task.resume()
+                }
+                continue
+            }
+
+            guard let task = self.makeTask(remoteURL: download.remoteURL, descriptor: descriptor) else {
+                continue
+            }
+            self.withRegistry {
+                $0.setProgressObserver(
+                    download.onProgress,
+                    taskID: task.taskIdentifier,
+                    descriptor: descriptor
+                )
+            }
+            guard !Task.isCancelled, withRegistry({ $0.isCurrent(sequence, for: descriptor.id) }) else {
+                task.cancel()
+                continue
+            }
+            task.resume()
         }
     }
 
@@ -187,7 +186,6 @@ nonisolated final class BackgroundModelDownloadSession: NSObject, @unchecked Sen
                     task.cancel()
                 }
             }
-            self.withRegistry { $0.endPrefixCancel(sequence) }
         }
     }
 
@@ -217,13 +215,22 @@ nonisolated final class BackgroundModelDownloadSession: NSObject, @unchecked Sen
             remoteURL: remoteURL.absoluteString
         )
 
+        let sequence = withRegistry { $0.cancelSequence }
         session.getAllTasks { [weak self] tasks in
             guard let self else {
                 continuation.resume(throwing: CancellationError())
                 return
             }
 
-            if self.withRegistry({ $0.consumeCancellationBeforeAttach(token) }) {
+            let cancelled = self.withRegistry { registry in
+                if registry.consumeCancellationBeforeAttach(token) { return true }
+                guard registry.isCurrent(sequence, for: transferID) else {
+                    registry.finishWaiterWithoutTask(token)
+                    return true
+                }
+                return false
+            }
+            if cancelled {
                 continuation.resume(throwing: CancellationError())
                 return
             }
@@ -375,6 +382,9 @@ nonisolated final class BackgroundModelDownloadSession: NSObject, @unchecked Sen
             return .failure(BackgroundDownloadError.missingTaskDescription)
         }
 
+        guard withRegistry({ $0.acceptsFile(taskID: task.taskIdentifier, transferID: descriptor.id) }) else {
+            return .failure(CancellationError())
+        }
         let destinationURL = URL(fileURLWithPath: descriptor.destinationPath)
         do {
             let fileManager = FileManager.default
@@ -540,6 +550,7 @@ extension BackgroundModelDownloadSession: URLSessionDownloadDelegate, URLSession
         let resumeData = (error as NSError?)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         if let resumeData,
            let descriptor,
+           withRegistry({ $0.acceptsFile(taskID: task.taskIdentifier, transferID: descriptor.id) }),
            let remoteURL = descriptor.remoteURL ?? task.originalRequest?.url?.absoluteString {
             Self.storeResumeData(
                 resumeData,
@@ -705,9 +716,19 @@ nonisolated struct BackgroundTransferRegistry<Waiter> {
     private var waiterStates: [UUID: WaiterState] = [:]
     private var recentCompletions: [Int: Result<URL, any Error>] = [:]
     private var recentCompletionOrder: [Int] = []
-    private var cancelSequence = 0
+    private(set) var cancelSequence = 0
+    private var lastCancellation: [String: Int] = [:]
+
+    func isCurrent(_ sequence: Int, for id: String) -> Bool {
+        !lastCancellation.contains { prefix, cancelledAt in
+            sequence < cancelledAt && id.hasPrefix(prefix)
+        }
+    }
+
+    func acceptsFile(taskID: Int, transferID: String) -> Bool {
+        isCurrent(taskCreationSequence[taskID] ?? 0, for: transferID)
+    }
     private var taskCreationSequence: [Int: Int] = [:]
-    private var pendingPrefixCancels: [Int: String] = [:]
 
     var pendingWaiterCount: Int { waiterStates.count }
 
@@ -809,14 +830,15 @@ nonisolated struct BackgroundTransferRegistry<Waiter> {
            existingURL != requestedURL {
             return false
         }
-        return !isPendingCancellation(taskID: taskID, transferID: existing.id)
+        // A cancelled task can still look live until the delegate reports completion.
+        return acceptsFile(taskID: taskID, transferID: existing.id)
     }
 
     // MARK: Prefix Cancellation
 
     mutating func beginPrefixCancel(_ prefix: String) -> Int {
         cancelSequence += 1
-        pendingPrefixCancels[cancelSequence] = prefix
+        lastCancellation[prefix] = cancelSequence
         return cancelSequence
     }
 
@@ -824,16 +846,6 @@ nonisolated struct BackgroundTransferRegistry<Waiter> {
     /// Tasks from an earlier process are unknown here and count as older.
     func shouldCancel(taskID: Int, forCancelSequence sequence: Int) -> Bool {
         (taskCreationSequence[taskID] ?? Int.min) < sequence
-    }
-
-    mutating func endPrefixCancel(_ sequence: Int) {
-        pendingPrefixCancels.removeValue(forKey: sequence)
-    }
-
-    private func isPendingCancellation(taskID: Int, transferID: String) -> Bool {
-        pendingPrefixCancels.contains { sequence, prefix in
-            transferID.hasPrefix(prefix) && shouldCancel(taskID: taskID, forCancelSequence: sequence)
-        }
     }
 
     // MARK: Delegate Events
@@ -885,7 +897,7 @@ nonisolated struct BackgroundTransferRegistry<Waiter> {
         } else {
             Self.isBadResponse(transfer.stagedResult)
         }
-        if resumeWasRejected, let fallbackURL = transfer.resumeFallbackURL {
+        if resumeWasRejected, acceptsFile(taskID: taskID, transferID: transfer.descriptor.id), let fallbackURL = transfer.resumeFallbackURL {
             transfer.resumeFallbackURL = nil
             transfer.stagedResult = nil
             transfers[taskID] = transfer

@@ -759,6 +759,12 @@ final class MinnowUITests: XCTestCase {
         XCTAssertFalse((composer.value as? String ?? "").contains(draft))
         XCTAssertFalse(attachedImage.exists)
         XCTAssertFalse(app.buttons["Remove Image"].exists)
+
+        openSidebar(in: app)
+        app.staticTexts["Web Search Preview"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["message.sources"].waitForExistence(timeout: 5))
+        assertValue(of: composer, becomes: draft)
+        XCTAssertTrue(app.buttons["Remove Image"].exists)
     }
 
     @MainActor

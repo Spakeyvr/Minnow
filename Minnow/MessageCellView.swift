@@ -28,7 +28,7 @@ struct MessageCellView: View {
         let isStreaming = streamingState.isStreaming(message.id)
         let _ = actions.update(viewModel: viewModel, onEdit: onEdit, onShare: onShare)
         MessageCellContent(
-            message: message,
+            message: isStreaming ? (streamingState.replacement ?? message) : message,
             isStreaming: isStreaming,
             // Only the streaming row reads the activity, so the others ignore its changes.
             streamingActivity: isStreaming ? streamingState.activity : .loading,

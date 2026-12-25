@@ -81,7 +81,7 @@ struct ModelSelectionView: View {
             get: { modelManager?.loadError != nil },
             // However the alert closes, the error is handled; otherwise it shows again.
             set: { isPresented in
-                if !isPresented {
+                if !isPresented, modelManager?.loadError != nil {
                     modelManager?.clearLoadError()
                 }
             }
@@ -182,7 +182,7 @@ struct ModelRow: View {
                             .frame(maxWidth: 180)
                             .accessibilityIdentifier("modelSelection.progress.\(model.id)")
                         HStack(spacing: 8) {
-                            Text(modelManager.downloadProgress, format: .percent.precision(.fractionLength(0)))
+                            Text(MLXModelManager.displayedProgress(modelManager.downloadProgress), format: .percent.precision(.fractionLength(0)))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Button("Cancel") {
@@ -193,13 +193,14 @@ struct ModelRow: View {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if let availabilityIssue {
-                    Text(availabilityIssue)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(alignment: .leading, spacing: 2) {
+                    if let availabilityIssue {
+                        Text(availabilityIssue)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if modelManager.canDownload(model) {
                         Button("Download (\(model.downloadSize(locale: locale)))") {
                             modelManager.startDownload(for: model)
                         }
@@ -226,7 +227,7 @@ struct ModelRow: View {
 
     private var actions: some View {
         HStack(spacing: 12) {
-            if model.isAvailable {
+            if model.canDelete && !isDownloadingThisModel {
                 Button {
                     showDeleteConfirmation = true
                 } label: {

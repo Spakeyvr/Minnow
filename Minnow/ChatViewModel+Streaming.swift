@@ -86,7 +86,8 @@ extension ChatViewModel {
             }
             let consumption = await self.performStreaming(preparation: preparation)
             guard self.streamingGenerationID == lifecycleID else {
-                // Another session took over; keep what this one wrote.
+                // A stale task cannot commit a staged edit or retry.
+                streamOutcome = .cancelled
                 self.immediateSave()
                 return
             }
@@ -120,6 +121,7 @@ extension ChatViewModel {
     /// Whether the message a stream writes into still belongs to the chat. A model the
     /// store tracks answers from its own state; otherwise fall back to the relationship.
     private func isStreamTargetLive(_ target: Message) -> Bool {
+        if target === streamingState.replacement { return true }
         if target.modelContext != nil {
             return !target.isDeleted
         }
@@ -135,6 +137,7 @@ extension ChatViewModel {
             target.restore(resetState.previousReply)
             return true
         }
+        if target === streamingState.replacement { return false }
         conversation.messages.removeAll { $0.id == target.id }
         context.delete(target)
         return false
@@ -210,6 +213,14 @@ extension ChatViewModel {
         let promptBridge = backendBridge
         let selectedBackend = promptBridge.selectedBackend
         let selectedModelID = promptBridge.selectedModelID
+        let currentImages = currentImageURLs(before: order)
+        func reportMissingPhoto() {
+            failStreamPreparation(resetState, message: String(localized: "Image unavailable. Reattach the photo or remove it before sending.", bundle: .appLocalized))
+        }
+        guard currentImages.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }) else {
+            reportMissingPhoto()
+            return nil
+        }
         let toolCallsDisabled = disableWebSearch || defaults.disableToolCalls
         let backendSupportsWebSearchTools = promptBridge.toolCallsAvailableForCurrentBackend
         let webSearchAvailable = !toolCallsDisabled && searchService != nil && backendSupportsWebSearchTools
@@ -275,6 +286,10 @@ extension ChatViewModel {
                     forceWebSearch: resetState.forceSearchRequired
                 )
                 guard isGenerationActive(generationID) else { return nil }
+                guard currentImages.isEmpty || prompt.messages.last?.images.isEmpty == false else {
+                    reportMissingPhoto()
+                    return nil
+                }
                 backendRequest = .mlx(
                     manager: manager,
                     conversationID: conversation.id,
@@ -300,6 +315,10 @@ extension ChatViewModel {
                 forceWebSearchRequired: resetState.forceSearchRequired,
                 includeImages: allowNativeImages && promptBridge.nativeImageInputAvailable
             )
+            guard currentImages.isEmpty || !request.imageURLs.isEmpty else {
+                reportMissingPhoto()
+                return nil
+            }
             if let instruction = additionalUserInstruction, !instruction.isEmpty {
                 request.prompt += "\n\n" + instruction
             }
@@ -308,8 +327,7 @@ extension ChatViewModel {
 
         guard isGenerationActive(generationID) else { return nil }
 
-        // Persist the reset of a regenerated reply (and promote a draft chat) before
-        // generation starts. A new turn's placeholder was already saved with it.
+        // Promote a new draft if needed. Retry candidates remain outside SwiftData.
         if context.hasChanges || conversation.modelContext == nil {
             immediateSave()
         }
@@ -317,7 +335,8 @@ extension ChatViewModel {
         return StreamPreparation(
             reset: resetState,
             webSearchBridge: webSearchBridge,
-            backendRequest: backendRequest
+            backendRequest: backendRequest,
+            requestedModelID: selectedModelID
         )
     }
 
@@ -480,6 +499,7 @@ extension ChatViewModel {
                 case .metrics(let metrics):
                     // Persisted with the final message when the session ends.
                     target.recordGenerationMetrics(metrics)
+                    result.reachedOutputLimit = metrics.reachedOutputLimit
                 }
             }
 
@@ -541,7 +561,9 @@ extension ChatViewModel {
             logger.notice("streamAssistant entering MLX generation path")
             let finishedLoading = await waitForModelLoad(manager, timeout: streamTimeouts.modelLoad)
             try Task.checkCancellation()
-            guard finishedLoading, manager.currentModel != nil else {
+            guard finishedLoading, let loaded = manager.currentModel,
+                  loaded.id == backendBridge.selectedModelID,
+                  preparation.requestedModelID == nil || loaded.id == preparation.requestedModelID else {
                 let reason = manager.loadError ?? String(localized: "The model hasn't finished loading.", bundle: .appLocalized)
                 throw NSError(domain: "MLXGeneration", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: String(localized: "The selected MLX model isn't ready. \(reason)\n\nTry again, or start a new chat and choose Apple Intelligence from the model menu.", bundle: .appLocalized)
@@ -730,15 +752,23 @@ extension ChatViewModel {
 
         // A failed search is still recorded as an invocation, so presence alone
         // does not prove the answer is grounded -- require one that succeeded.
-        if outcome != .cancelled && resetState.forceSearchRequired && !capturedInvocations.contains(where: { $0.succeeded }) {
+        if resetState.forceSearchRequired && !capturedInvocations.contains(where: { $0.succeeded }) {
             target.text = ""
             target.finalAnswer = nil
             target.reasoning = nil
             target.searchInvocations = nil
-            target.generationError = capturedInvocations.isEmpty
-                ? String(localized: "Search was explicitly required for this response, but the model did not call the webSearch tool.", bundle: .appLocalized)
-                : String(localized: "Search was explicitly required for this response, but every webSearch attempt failed.", bundle: .appLocalized)
-            outcome = .failedBeforeOutput
+            if outcome == .cancelled {
+                if consumption.wroteAny && !resetState.hasPreviousContent {
+                    target.generationError = String(localized: "Search stopped before verification. Try again.", bundle: .appLocalized)
+                }
+            } else {
+                if target.generationError == nil {
+                    target.generationError = capturedInvocations.isEmpty
+                        ? String(localized: "Search was explicitly required for this response, but the model did not call the webSearch tool.", bundle: .appLocalized)
+                        : String(localized: "Search was explicitly required for this response, but every webSearch attempt failed.", bundle: .appLocalized)
+                }
+                outcome = .failedBeforeOutput
+            }
         }
 
         let hasVisibleFinal: Bool = {
@@ -767,6 +797,11 @@ extension ChatViewModel {
             outcome = .failedAfterPartialOutput
         }
 
+        if outcome == .succeeded && consumption.reachedOutputLimit {
+            target.generationError = String(localized: "Output limit reached. Send “Continue” to request the rest.", bundle: .appLocalized)
+            outcome = .failedAfterPartialOutput
+        }
+
         if outcome == .cancelled && !hasAnyVisibleContent && target.generationError == nil {
             // Persist the deletion here rather than relying on the caller's
             // save so the "cancelled before any output" cleanup is durable
@@ -783,15 +818,11 @@ extension ChatViewModel {
                 "streamAssistant empty visible output: wrote_any=\(consumption.wroteAny, privacy: .public) raw_chars=\(consumption.cumulativeText.count, privacy: .public) tool_invocations=\(capturedInvocations.count, privacy: .public)"
             )
 
-            if hasPreviousContent {
-                target.restore(resetState.previousReply)
-            } else {
-                target.generationError = String(localized: "The model returned an empty response. Try regenerating or rephrasing.", bundle: .appLocalized)
-                outcome = .failedBeforeOutput
-            }
+            target.generationError = String(localized: "The model returned an empty response. Try regenerating or rephrasing.", bundle: .appLocalized)
+            outcome = .failedBeforeOutput
         }
 
-        if outcome != .cancelled, let failure = target.generationError, !hasAnyVisibleContent, hasPreviousContent {
+        if outcome != .cancelled, let failure = target.generationError, hasPreviousContent {
             keepPreviousReply(resetState.previousReply, in: target, after: failure)
         } else if target.generationError != nil, !hasAnyVisibleContent {
             // The error callout renders `generationError`; drop whitespace-only text.

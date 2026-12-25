@@ -97,7 +97,9 @@ nonisolated enum ChatExportFormatter {
                     ? String(localized: "User", bundle: bundle, locale: locale)
                     : String(localized: "Assistant", bundle: bundle, locale: locale)
                 text += "**\(role):**\n"
-                let visibleText = MessageDisplayTextCleaner.userVisibleText(from: message.displaySource)
+                let visibleText = message.role == .user
+                    ? MessageDisplayTextCleaner.userText(from: message.displaySource)
+                    : MessageDisplayTextCleaner.userVisibleText(from: message.displaySource)
                 if !visibleText.isEmpty {
                     text += visibleText + "\n"
                 }

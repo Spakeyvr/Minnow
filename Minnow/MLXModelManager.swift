@@ -66,7 +66,7 @@ final class MLXModelManager: ObservableObject {
     private var appWillResignActiveCancellable: AnyCancellable?
     private var appDidEnterBackgroundCancellable: AnyCancellable?
     private var settingsDidChangeCancellable: AnyCancellable?
-    var compatibilityErrors: [String: String] = [:]
+    var compatibilityScans: [String: ModelPackageScan] = [:]
     var toolTemplateInspectionCache: [String: ToolTemplateInspection] = [:]
     var packageMetadataCache: [String: ModelPackageMetadata] = [:]
     /// Bumped by every availability refresh, so a background scan that finishes

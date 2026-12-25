@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import FoundationModels
 import SwiftData
 import UIKit
 
@@ -141,6 +142,12 @@ extension ContentView {
         ]
         conversation.messages = fillerMessages + [userMessage, assistantMessage]
         modelContext.insert(conversation)
+        if arguments.contains("-ui-test-composer-image") {
+            conversation.draft.image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240)).image { context in
+                UIColor.systemOrange.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+            }
+        }
         if arguments.contains("-ui-test-image-message") {
             attachFixtureImage(to: userMessage)
         }
@@ -165,17 +172,6 @@ extension ContentView {
         }
     }
 
-    /// Puts an image in the demo chat's composer, as if the user had just picked one,
-    /// so UI tests don't depend on the simulator's photo library.
-    func seedComposerImageIfNeeded(into viewModel: ChatViewModel) {
-        guard ProcessInfo.processInfo.arguments.contains("-ui-test-composer-image"),
-              viewModel.conversation.title == "Web Search Preview" else { return }
-        viewModel.composerDraft.image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240)).image { context in
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
-        }
-    }
-
     func seedSecondChatFixture() {
         let conversation = Conversation(title: "Second Chat")
         conversation.messages = [
@@ -194,6 +190,17 @@ extension ContentView {
             conversation.lastUpdated = Calendar.current.date(byAdding: .day, value: -60, to: Date()) ?? Date()
         }
         modelContext.insert(conversation)
+    }
+}
+#endif
+
+#if DEBUG
+struct UITestReplyGenerator: LLMGenerator {
+    func streamResponse(to request: LLMRequest, tools: [any FoundationModelTool]) async throws -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { stream in
+            stream.yield("Edited reply.")
+            stream.finish()
+        }
     }
 }
 #endif

@@ -247,24 +247,9 @@ extension ChatViewModel {
         )
         let afterClose = String(trimmedText[closeRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let paragraphs = afterClose
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        var reasoningParts: [String] = beforeClose.isEmpty ? [] : [beforeClose]
-        var answerParts: [String] = []
-
-        for paragraph in paragraphs {
-            if answerParts.isEmpty && looksLikeReasoningContinuation(paragraph) {
-                reasoningParts.append(paragraph)
-            } else {
-                answerParts.append(paragraph)
-            }
-        }
-
-        let reasoning = reasoningParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        var answer = answerParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        // A delimiter, not the language or first words of the answer, ends reasoning.
+        let reasoning = beforeClose
+        var answer = afterClose
         if answer.lowercased().hasPrefix("final answer:") {
             answer = String(answer.dropFirst("final answer:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -301,30 +286,6 @@ extension ChatViewModel {
         }
         guard let lastOpen else { return false }
         return lastOpen.lowerBound > lastClose.lowerBound
-    }
-
-    private static func looksLikeReasoningContinuation(_ text: String) -> Bool {
-        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalized.isEmpty else { return false }
-
-        let reasoningPrefixes = [
-            "let me", "i should", "i need to", "i'll", "i will", "now i",
-            "i should check", "i should search", "i need to verify", "i need to check",
-            "wait,", "hold on,", "before i answer"
-        ]
-        if reasoningPrefixes.contains(where: { normalized.hasPrefix($0) }) {
-            return true
-        }
-
-        if normalized.contains("search") && normalized.contains("let me") {
-            return true
-        }
-
-        if normalized.contains("search again") || normalized.contains("another search") {
-            return true
-        }
-
-        return false
     }
 
     internal func updateMessageWithReasoningContent(_ message: Message, fullText: String, finalize: Bool = false) {
@@ -384,7 +345,7 @@ extension ChatViewModel {
                 closeTagCount > 1
             )
 
-            if isToolSession && !finalize && phase == .postToolReasoning {
+            if isToolSession && phase == .postToolReasoning {
                 let boundaryCount = message.postToolReasoningStartCloseTagCount ?? closeTagCount
                 if closeTagCount <= boundaryCount {
                     let provisionalReasoning = ReasoningTextSanitizer.string(from: visiblePortion)

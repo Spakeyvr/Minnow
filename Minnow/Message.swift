@@ -143,7 +143,7 @@ final class Message {
         if let userVisibleText = cache.userVisibleText {
             return userVisibleText
         }
-        let userVisibleText = cache.displayText.removingSourcesBlocks()
+        let userVisibleText = role == .user ? cache.displayText : cache.displayText.removingSourcesBlocks()
         cache.userVisibleText = userVisibleText
         _displayTextCache = cache
         return userVisibleText
@@ -155,12 +155,13 @@ final class Message {
     /// free while the string storage is unchanged.
     private func displayTextCache() -> MessageDisplayTextCache {
         let source = displaySource
-        if let cache = _displayTextCache, cache.source == source {
+        if let cache = _displayTextCache, cache.source == source, cache.role == role {
             return cache
         }
         let cache = MessageDisplayTextCache(
+            role: role,
             source: source,
-            displayText: MessageDisplayTextCleaner.displayText(from: source)
+            displayText: role == .user ? MessageDisplayTextCleaner.userText(from: source) : MessageDisplayTextCleaner.displayText(from: source)
         )
         _displayTextCache = cache
         return cache
@@ -225,14 +226,14 @@ final class Message {
 extension Message {
     nonisolated static let maximumCapturedRawTextCharacters = 32_768
 
-    var developerRawText: String {
-        if let rawText, !rawText.isEmpty {
-            return rawText
-        }
-        if isReasoningMode {
-            return finalAnswer ?? text
-        }
-        return text
+    var developerRawText: String { rawText ?? "" }
+
+    var rawCaptureAtLimit: Bool {
+        developerRawText.count >= Self.maximumCapturedRawTextCharacters
+    }
+
+    var canCopyContent: Bool {
+        !userVisibleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var generationDuration: TimeInterval? {
@@ -264,6 +265,12 @@ extension Message {
     }
 
     func recordGenerationMetrics(_ metrics: GenerationMetrics) {
+        // Stopping a local stream for a tool call skips its final usage event.
+        // Fall back to the explicitly estimated totals for the entire answer.
+        if metrics.incompleteToolMetrics {
+            clearGenerationMetrics()
+            return
+        }
         generationPromptTokenCount = metrics.promptTokenCount
         generationCachedPromptTokenCount = metrics.cachedPromptTokenCount
         generationPromptTime = metrics.promptTime
@@ -282,7 +289,7 @@ extension Message {
     }
 
     var estimatedOutputTokenCount: Int? {
-        let raw = developerRawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (rawText ?? displayText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         // A lightweight fallback for developer diagnostics when the backend does not expose true token counts.
         return max(1, Int(ceil(Double(raw.count) / 4.0)))
@@ -471,6 +478,8 @@ nonisolated struct GenerationMetrics: Equatable, Sendable {
     let outputTokenCount: Int
     let decodeTime: TimeInterval
     let timeToFirstToken: TimeInterval?
+    var reachedOutputLimit = false
+    var incompleteToolMetrics = false
 }
 
 enum ThoughtDurationFormatter {
@@ -549,6 +558,7 @@ nonisolated enum ReasoningTextSanitizer {
 
 /// A message's cleaned display text, keyed by the source it was cleaned from.
 private struct MessageDisplayTextCache {
+    let role: MessageRole
     let source: String
     let displayText: String
     var userVisibleText: String?
@@ -563,18 +573,34 @@ nonisolated enum MessageDisplayTextCleaner {
         // Raw reasoning tags never reach the bubble.
         if result.range(of: "<think>", options: .caseInsensitive) != nil
             || result.range(of: "<thinking>", options: .caseInsensitive) != nil {
-            result = replacing(_thinkingTagRegex, in: result, with: "")
+            result = replacingTags(_thinkingTagRegex, in: result, retainContents: false)
             if let prefix = result.range(of: "final answer:", options: [.caseInsensitive, .anchored]) {
                 result = String(result[prefix.upperBound...])
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
 
-        // Qwen3 sometimes wraps responses in <answer> tags.
-        if result.range(of: "<answer>", options: .caseInsensitive) != nil {
-            result = replacing(_answerTagDisplayRegex, in: result, with: "$1")
-        }
+        return userText(from: unwrappingAnswer(in: result))
+    }
 
+    static func unwrappingAnswer(in text: String) -> String {
+        guard text.range(of: "<answer>", options: .caseInsensitive) != nil else { return text }
+        return replacingTags(_answerTagDisplayRegex, in: text, retainContents: true)
+    }
+
+    private static func replacingTags(_ regex: NSRegularExpression, in text: String, retainContents: Bool) -> String {
+        let matches = SharedRegexes.tagMatches(regex, in: text)
+        guard !matches.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let replacement = retainContents ? (text as NSString).substring(with: match.range(at: 1)) : ""
+            result.replaceCharacters(in: match.range, with: replacement)
+        }
+        return (result as String).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func userText(from source: String) -> String {
+        var result = source
         // Hidden image analysis context is for the model only.
         if result.contains("[HIDDEN_IMAGE_CONTEXT]") {
             result = replacing(_hiddenImageContextRegex, in: result, with: "")

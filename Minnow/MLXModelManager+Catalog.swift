@@ -185,7 +185,11 @@ extension MLXModelManager {
     }
 
     func compatibilityError(for info: MLXModelInfo) -> String? {
-        compatibilityErrors[info.id]
+        // Store the scan, not its localized explanation. Language can change without a rescan.
+        guard let scan = compatibilityScans[info.id] else {
+            return deviceSupportProfile.availabilityIssue(for: info)
+        }
+        return installationStatus(for: info, scan: scan).compatibilityError
     }
 
     static var isUITestFakeDownloadsEnabled: Bool {
@@ -250,15 +254,12 @@ extension MLXModelManager {
         let fm = FileManager.default
         let configURL = directory.appendingPathComponent("config.json")
         let hasConfig = fm.fileExists(atPath: configURL.path)
-        guard hasConfig else {
-            return ModelPackageScan(hasConfig: false, hasWeights: false, metadata: nil)
-        }
         let contents = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
         let hasWeights = contents.contains(where: { $0.hasSuffix(".safetensors") })
         return ModelPackageScan(
-            hasConfig: true,
+            hasConfig: hasConfig,
             hasWeights: hasWeights,
-            metadata: readPackageMetadata(in: directory)
+            metadata: hasConfig ? readPackageMetadata(in: directory) : nil
         )
     }
 
@@ -318,7 +319,10 @@ extension MLXModelManager {
     func refreshModelAvailability(changedModelID: String? = nil) {
         availabilityRefreshGeneration += 1
         invalidatePackageCaches(for: changedModelID)
-        applyAvailability(scans: [:])
+        let scans = Dictionary(uniqueKeysWithValues: availableModels.map {
+            ($0.id, Self.scanModelPackage(at: packageDirectoryURL(for: $0)))
+        })
+        applyAvailability(scans: scans)
     }
 
     /// Same as `refreshModelAvailability`, with the directory listings and
@@ -346,17 +350,14 @@ extension MLXModelManager {
     }
 
     private func applyAvailability(scans: [String: ModelPackageScan]) {
-        var errors: [String: String] = [:]
+        compatibilityScans = scans
         availableModels = availableModels.map { model in
             var updated = model
             let status = installationStatus(for: model, scan: scans[model.id])
             updated.isAvailable = status.isInstalled && status.isCompatible
-            if let error = status.compatibilityError {
-                errors[model.id] = error
-            }
+            updated.hasInstalledFiles = status.isInstalled || scans[model.id]?.hasWeights == true
             return updated
         }
-        compatibilityErrors = errors
         if let currentModel,
            let refreshed = availableModels.first(where: { $0.id == currentModel.id }),
            !refreshed.isAvailable {

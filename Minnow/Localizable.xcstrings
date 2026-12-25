@@ -1262,6 +1262,50 @@
         }
       }
     },
+    "Changes aren’t saved. Check free space." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Änderungen nicht gespeichert. Prüfe den freien Speicherplatz."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes aren’t saved. Check free space."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se guardaron los cambios. Comprueba el espacio disponible."
+          }
+        }
+      }
+    },
+    "Capture limit reached. Only the first 32,768 characters are available." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufzeichnungslimit erreicht. Nur die ersten 32.768 Zeichen sind verfügbar."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture limit reached. Only the first 32,768 characters are available."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se alcanzó el límite de captura. Solo están disponibles los primeros 32.768 caracteres."
+          }
+        }
+      }
+    },
     "Chat" : {
       "localizations" : {
         "de" : {
@@ -1306,6 +1350,28 @@
         }
       }
     },
+    "Image unavailable. Reattach the photo or remove it before sending." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild nicht verfügbar. Hänge das Foto erneut an oder entferne es vor dem Senden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image unavailable. Reattach the photo or remove it before sending."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagen no disponible. Vuelve a adjuntar la foto o quítala antes de enviar."
+          }
+        }
+      }
+    },
     "Minnow" : {
       "shouldTranslate" : false
     },
@@ -1327,6 +1393,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minnow no pudo abrir tus chats guardados. Los mensajes nuevos de esta sesión no se guardarán. Conserva tus chats existentes para volver a intentarlo en el próximo inicio, o empieza de cero con un historial vacío. En ambos casos se ha guardado una copia de seguridad."
+          }
+        }
+      }
+    },
+    "Minnow couldn’t open or back up your chats. Your files were kept. New messages won’t be saved this session. Free up storage and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minnow konnte deine Chats weder öffnen noch sichern. Deine Dateien wurden beibehalten. Neue Nachrichten werden in dieser Sitzung nicht gespeichert. Gib Speicherplatz frei und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minnow couldn’t open or back up your chats. Your files were kept. New messages won’t be saved this session. Free up storage and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minnow no pudo abrir tus chats ni hacer una copia de seguridad. Se conservaron tus archivos. Los mensajes nuevos no se guardarán en esta sesión. Libera espacio e inténtalo de nuevo."
           }
         }
       }
@@ -4919,6 +5007,28 @@
         }
       }
     },
+    "Output limit reached. Send “Continue” to request the rest." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausgabelimit erreicht. Sende „Weiter“, um den Rest anzufordern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Output limit reached. Send “Continue” to request the rest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se alcanzó el límite de salida. Envía «Continúa» para solicitar el resto."
+          }
+        }
+      }
+    },
     "Output tokens" : {
       "localizations" : {
         "de" : {
@@ -5667,6 +5777,28 @@
         }
       }
     },
+    "Reply interrupted. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antwort unterbrochen. Versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reply interrupted. Try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respuesta interrumpida. Inténtalo de nuevo."
+          }
+        }
+      }
+    },
     "Reset" : {
       "localizations" : {
         "de" : {
@@ -6044,6 +6176,28 @@
         }
       }
     },
+    "Search stopped before verification. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suche vor der Überprüfung gestoppt. Versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search stopped before verification. Try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La búsqueda se detuvo antes de la verificación. Inténtalo de nuevo."
+          }
+        }
+      }
+    },
     "Search was explicitly required for this response, but every webSearch attempt failed." : {
       "localizations" : {
         "de" : {
@@ -6396,24 +6550,24 @@
         }
       }
     },
-    "Shorter responses usually use less memory and finish sooner. Unlimited removes the output cap." : {
+    "Shorter responses usually use less memory and finish sooner. Unlimited still applies safety limits for memory and tools." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kürzere Antworten benötigen meist weniger Speicher und sind schneller fertig. Unbegrenzt hebt das Ausgabelimit auf."
+            "value" : "Kürzere Antworten benötigen meist weniger Speicher und sind schneller fertig. Auch bei unbegrenzter Ausgabe gelten Sicherheitsgrenzen für Speicher und Tools."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shorter responses usually use less memory and finish sooner. Unlimited removes the output cap."
+            "value" : "Shorter responses usually use less memory and finish sooner. Unlimited still applies safety limits for memory and tools."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las respuestas más cortas suelen usar menos memoria y terminar antes. Sin límite elimina el tope de salida."
+            "value" : "Las respuestas más cortas suelen consumir menos memoria y tardar menos. La salida ilimitada mantiene límites de seguridad para la memoria y las herramientas."
           }
         }
       }
@@ -7318,6 +7472,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "El servidor de modelos ha devuelto HTTP %lld."
+          }
+        }
+      }
+    },
+    "The original message is gone. You can send this as a new message." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die ursprüngliche Nachricht ist nicht mehr da. Du kannst diesen Text als neue Nachricht senden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The original message is gone. You can send this as a new message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El mensaje original ya no está disponible. Puedes enviar este texto como mensaje nuevo."
           }
         }
       }

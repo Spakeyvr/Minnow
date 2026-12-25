@@ -24,16 +24,18 @@ struct MessageContextMenuView: View {
     let onCopy: (String) -> Void
 
     var body: some View {
-        Button {
-            afterMenuDismisses { onCopy(message.userVisibleText) }
-        } label: {
-            Label("Copy", systemImage: "doc.on.doc")
-        }
+        if message.canCopyContent {
+            Button {
+                afterMenuDismisses { onCopy(message.userVisibleText) }
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
 
-        Button {
-            onShare(message.userVisibleText)
-        } label: {
-            Label("Share", systemImage: "square.and.arrow.up")
+            Button {
+                onShare(message.userVisibleText)
+            } label: {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
         }
 
         if message.role == .user {

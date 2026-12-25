@@ -131,7 +131,7 @@ private struct MLXSettingsView: View {
                     .accessibilityValue("\(settings.mlxMaxOutputTokens) tokens")
                 }
             } footer: {
-                Text("Shorter responses usually use less memory and finish sooner. Unlimited removes the output cap.")
+                Text("Shorter responses usually use less memory and finish sooner. Unlimited still applies safety limits for memory and tools.")
             }
 
             Section {

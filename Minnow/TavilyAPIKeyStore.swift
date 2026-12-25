@@ -97,12 +97,7 @@ enum TavilyAPIKeyStore {
     ) -> Bool {
         let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
-            clear(
-                userDefaults: userDefaults,
-                service: service,
-                account: account
-            )
-            return true
+            return clear(userDefaults: userDefaults, service: service, account: account)
         }
 
         guard saveKeychainValue(trimmedKey, service: service, account: account) else {
@@ -115,15 +110,18 @@ enum TavilyAPIKeyStore {
         return true
     }
 
+    @discardableResult
     static func clear(
         userDefaults: UserDefaults = .standard,
         service: String = TavilyAPIKeyStore.service,
         account: String = TavilyAPIKeyStore.account,
-        postNotification: Bool = true
-    ) {
-        deleteKeychainValue(service: service, account: account)
-        if service == Self.service {
-            deleteKeychainValue(service: legacyService, account: account)
+        postNotification: Bool = true,
+        delete: @MainActor (String, String) -> Bool = deleteKeychainValue
+    ) -> Bool {
+        // Clear legacy first. A failed deletion must not mask a still-live credential.
+        guard (service != Self.service || delete(legacyService, account)), delete(service, account) else {
+            cachedKeys.removeValue(forKey: CacheKey(service: service, account: account))
+            return false
         }
         userDefaults.removeObject(forKey: userDefaultsKey)
         cachedKeys[CacheKey(service: service, account: account)] = .some(nil)
@@ -131,6 +129,7 @@ enum TavilyAPIKeyStore {
         if postNotification {
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
+        return true
     }
 
     private static func migrateLegacyPlaintextKeyIfNeeded(
@@ -231,7 +230,8 @@ enum TavilyAPIKeyStore {
         }
     }
 
-    private static func deleteKeychainValue(service: String, account: String) {
+    @discardableResult
+    private static func deleteKeychainValue(service: String, account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -241,6 +241,8 @@ enum TavilyAPIKeyStore {
         let status = SecItemDelete(query as CFDictionary)
         if status != errSecSuccess && status != errSecItemNotFound {
             logger.error("Tavily key SecItemDelete failed: OSStatus \(status)")
+            return false
         }
+        return true
     }
 }

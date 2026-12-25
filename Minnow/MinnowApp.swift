@@ -118,6 +118,11 @@ struct MinnowApp: App {
                 Thread.sleep(forTimeInterval: storeOpenRetryDelay)
             }
             do {
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-ui-test-store-open-failure") {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                #endif
                 return try ModelContainer(for: appSchema, configurations: [modelConfiguration])
             } catch {
                 lastError = error
@@ -128,7 +133,6 @@ struct MinnowApp: App {
         // Leave the on-disk store where it is so a later launch (or an app
         // update that fixes a migration) can still open it. Keep a copy aside
         // as a backup, and let the user decide whether to start fresh.
-        backUpSwiftDataStore(at: modelConfiguration.url)
         PersistentStoreRecovery.markOpenFailed(storeURL: modelConfiguration.url)
 
         let fallbackConfiguration = ModelConfiguration(schema: appSchema, isStoredInMemoryOnly: true)
@@ -136,21 +140,6 @@ struct MinnowApp: App {
             return try ModelContainer(for: appSchema, configurations: [fallbackConfiguration])
         } catch {
             preconditionFailure("Could not create fallback in-memory SwiftData container: \(error)")
-        }
-    }
-
-    private static func backUpSwiftDataStore(at storeURL: URL) {
-        guard let backupURL = PersistentStoreRecovery.makeBackupDirectory(near: storeURL) else { return }
-        for url in PersistentStoreRecovery.storeFileURLs(for: storeURL)
-        where FileManager.default.fileExists(atPath: url.path) {
-            do {
-                try FileManager.default.copyItem(
-                    at: url,
-                    to: backupURL.appendingPathComponent(url.lastPathComponent)
-                )
-            } catch {
-                storeLogger.error("Could not back up SwiftData store file \(url.lastPathComponent, privacy: .public): \((error as NSError).localizedDescription, privacy: .public)")
-            }
         }
     }
 
@@ -187,6 +176,38 @@ enum PersistentStoreRecovery {
     static func markOpenFailed(storeURL: URL) {
         openFailed = true
         self.storeURL = storeURL
+        backupURL = makeVerifiedBackup(of: storeURL)
+    }
+
+    private static var backupURL: URL?
+    static var hasBackup: Bool { backupURL != nil }
+
+    static func canSweepAttachments(in context: ModelContext) -> Bool {
+        !openFailed && !context.container.configurations.contains(where: \.isStoredInMemoryOnly)
+    }
+
+    static func makeVerifiedBackup(of store: URL) -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: store.path), let directory = makeBackupDirectory(near: store) else { return nil }
+        do {
+            for source in storeFileURLs(for: store) where fm.fileExists(atPath: source.path) {
+                try fm.copyItem(at: source, to: directory.appendingPathComponent(source.lastPathComponent))
+            }
+            return matchesBackup(store: store, directory: directory) ? directory : nil
+        } catch {
+            storeLogger.error("Database backup failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    static func matchesBackup(store: URL, directory: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: store.path) else { return false }
+        return storeFileURLs(for: store).allSatisfy { source in
+            let copy = directory.appendingPathComponent(source.lastPathComponent)
+            if !fm.fileExists(atPath: source.path) { return !fm.fileExists(atPath: copy.path) }
+            return fm.contentsEqual(atPath: source.path, andPath: copy.path)
+        }
     }
 
     nonisolated static func storeFileURLs(for storeURL: URL) -> [URL] {
@@ -203,7 +224,7 @@ enum PersistentStoreRecovery {
         let safeTimestamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let backupURL = storeURL.deletingLastPathComponent()
             .appendingPathComponent("FailedStores", isDirectory: true)
-            .appendingPathComponent(safeTimestamp, isDirectory: true)
+            .appendingPathComponent(safeTimestamp + "-" + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: backupURL, withIntermediateDirectories: true)
             return backupURL
@@ -217,7 +238,8 @@ enum PersistentStoreRecovery {
     /// next launch starts with an empty, working store. The store is not open
     /// during this launch, which runs on the in-memory fallback.
     static func discardUnreadableStore() {
-        guard openFailed, let storeURL else { return }
+        guard openFailed, let storeURL, let backupURL,
+              matchesBackup(store: storeURL, directory: backupURL) else { return }
         for url in storeFileURLs(for: storeURL) where FileManager.default.fileExists(atPath: url.path) {
             do {
                 try FileManager.default.removeItem(at: url)

@@ -101,6 +101,10 @@ struct DeveloperMessageSheet: View {
                         Text("Raw Output")
                             .font(.headline)
 
+                        if message.rawCaptureAtLimit {
+                            Text("Capture limit reached. Only the first 32,768 characters are available.")
+                                .font(.caption)
+                        }
                         Text(rawText)
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)

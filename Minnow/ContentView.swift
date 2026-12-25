@@ -23,6 +23,7 @@ struct ContentView: View {
     @State var selection: Conversation?
     @State var currentViewModel: ChatViewModel?
     @State var draftConversation: Conversation? = nil
+    @State private var parkedDraft: Conversation?
     @State private var isSidebarOpen = false
 
     @State private var searchText: String = ""
@@ -64,11 +65,17 @@ struct ContentView: View {
         rootContent
             .alert("Chats Can't Be Saved", isPresented: $showsStoreRecoveryAlert) {
                 Button("Keep Existing Chats", role: .cancel) {}
-                Button("Start Fresh", role: .destructive) {
-                    PersistentStoreRecovery.discardUnreadableStore()
+                if PersistentStoreRecovery.hasBackup {
+                    Button("Start Fresh", role: .destructive) {
+                        PersistentStoreRecovery.discardUnreadableStore()
+                    }
                 }
             } message: {
-                Text("Minnow couldn't open your saved chats. New messages in this session won't be saved. Keep your existing chats to try again on the next launch, or start fresh with an empty history. A backup copy has been kept either way.")
+                if !PersistentStoreRecovery.hasBackup {
+                    Text("Minnow couldn’t open or back up your chats. Your files were kept. New messages won’t be saved this session. Free up storage and try again.")
+                } else {
+                    Text("Minnow couldn't open your saved chats. New messages in this session won't be saved. Keep your existing chats to try again on the next launch, or start fresh with an empty history. A backup copy has been kept either way.")
+                }
             }
             // Apply selected language to entire UI
             .environment(\.locale, AppLanguage.resolve(appLanguage).locale)
@@ -106,6 +113,15 @@ struct ContentView: View {
             .onChange(of: selection, handleSelectionChange)
             .onChange(of: conversations, handleConversationsChange)
             .onChange(of: errorMessage, handleErrorMessageChange)
+            .onChange(of: storedChatPreferences) { _, value in
+                draftConversation?.applyDraftPreferences(value)
+            }
+            .onChange(of: reasoningModeDefault) { _, value in
+                if let draftConversation, draftConversation.messages.isEmpty {
+                    draftConversation.reasoningMode = value
+                    if value { draftConversation.smartReasoningMode = false }
+                }
+            }
             .onChange(of: scenePhase) { _, phase in
                 // The app can stay suspended for days, so retention can't wait for a cold launch.
                 if phase == .active { performAutoDeleteIfNeeded() }
@@ -221,8 +237,14 @@ struct ContentView: View {
             ModelBackendBridge.shared.bindConversation(draftConversation)
             return
         }
-        // Navigating to a real conversation discards any open draft.
-        if newID != nil { draftConversation = nil }
+        // New Chat has no stored row to return to. Keep its unsent work and selected model
+        // until the user next opens New Chat, without inserting a blank chat into history.
+        if newID != nil, let draft = draftConversation {
+            if draft.messages.isEmpty, !draft.draft.text.isEmpty || draft.draft.image != nil {
+                parkedDraft = draft
+            }
+            draftConversation = nil
+        }
         if let currentVM = currentViewModel, currentVM.conversation.id != newID {
             currentVM.deactivate()
             currentViewModel = nil
@@ -387,10 +409,17 @@ struct ContentView: View {
     }
 
     private func makeViewModel(for conversation: Conversation) -> ChatViewModel {
-        let viewModel = ChatViewModel(generator: OnDeviceLLMGenerator(), context: modelContext, conversation: conversation)
+        let generator: any LLMGenerator
         #if DEBUG
-        seedComposerImageIfNeeded(into: viewModel)
+        if ProcessInfo.processInfo.arguments.contains("-ui-test-fixed-reply") {
+            generator = UITestReplyGenerator()
+        } else {
+            generator = OnDeviceLLMGenerator()
+        }
+        #else
+        generator = OnDeviceLLMGenerator()
         #endif
+        let viewModel = ChatViewModel(generator: generator, context: modelContext, conversation: conversation)
         return viewModel
     }
 
@@ -400,6 +429,7 @@ struct ContentView: View {
         guard currentViewModel?.conversation.id != conversation.id else { return }
         currentViewModel?.deactivate()
         currentViewModel = makeViewModel(for: conversation)
+        currentViewModel?.recoverInterruptedReplies()
     }
 
     private func closeSidebar() {
@@ -429,14 +459,18 @@ struct ContentView: View {
 
     func openDraftChat() {
         currentViewModel?.deactivate()
-        let convo = Conversation(
-            title: String(localized: "New Chat", bundle: .appLocalized),
-            chatPreferences: storedChatPreferences.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        convo.reasoningMode = reasoningModeDefault
         let backendBridge = ModelBackendBridge.shared
-        convo.preferredBackendRawValue = backendBridge.selectedBackend.rawValue
-        convo.preferredModelID = backendBridge.selectedModelID
+        let convo: Conversation
+        if let parkedDraft {
+            convo = parkedDraft
+            self.parkedDraft = nil
+        } else {
+            convo = Conversation(title: String(localized: "New Chat", bundle: .appLocalized))
+            convo.preferredBackendRawValue = backendBridge.selectedBackend.rawValue
+            convo.preferredModelID = backendBridge.selectedModelID
+        }
+        convo.applyDraftPreferences(storedChatPreferences)
+        convo.reasoningMode = reasoningModeDefault
         // Set draft BEFORE clearing selection so handleSelectionChange preserves this vm.
         draftConversation = convo
         currentViewModel = makeViewModel(for: convo)

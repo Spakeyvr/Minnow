@@ -325,6 +325,8 @@ actor MLXInferenceWorker {
         var promptTime: TimeInterval
         var cachedPromptTokenCount: Int
         var outputTokenCount = 0
+        var reachedOutputLimit = false
+        var incompleteToolMetrics = false
         var generationTime: TimeInterval = 0
         var toolInvocationCount = 0
         /// The message the next stream answers.
@@ -372,6 +374,7 @@ actor MLXInferenceWorker {
         }
 
         mutating func record(_ info: GenerateCompletionInfo) {
+            reachedOutputLimit = info.stopReason == .length
             promptTokenCount += info.promptTokenCount
             promptTime += info.promptTime
             outputTokenCount += info.generationTokenCount
@@ -393,7 +396,9 @@ actor MLXInferenceWorker {
                 promptTime: promptTime,
                 outputTokenCount: outputTokenCount,
                 decodeTime: generationTime,
-                timeToFirstToken: timeToFirstToken
+                timeToFirstToken: timeToFirstToken,
+                reachedOutputLimit: reachedOutputLimit,
+                incompleteToolMetrics: incompleteToolMetrics
             )
         }
     }
@@ -996,6 +1001,7 @@ actor MLXInferenceWorker {
                 }
                 return .next
             case .toolCall(let toolCall):
+                run.incompleteToolMetrics = true
                 result.toolCall = toolCall
                 MLXMemoryDiagnostics.log(logger, "tool-call.emitted")
                 onToolCall(toolCall)

@@ -24,7 +24,9 @@ struct AssistantActionsBar: View {
         HStack(spacing: 22) {
             // Stop button removed from here; lives in the composer now.
 
-            MessageCopyButton(text: copyText)
+            if !copyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                MessageCopyButton(text: copyText)
+            }
 
             Group {
                 Menu {

@@ -85,6 +85,7 @@ extension ContentView {
             try modelContext.save()
             deleteAttachmentFiles(attachmentURLsToDelete)
             scheduleAttachmentStorageCleanup(excludingConversationIDs: [conversationID])
+            ModelBackendBridge.shared.modelManager?.releaseSessions(ofDeletedConversations: [conversationID])
             AppHaptics.notification(.success)
         } catch {
             contentLogger.error("Failed to save after deleting conversation: \((error as NSError).localizedDescription, privacy: .public)")
@@ -143,6 +144,7 @@ extension ContentView {
             try modelContext.save()
             deleteAttachmentFiles(attachmentURLsToDelete)
             scheduleAttachmentStorageCleanup(excludingConversationIDs: excludedConversationIDs)
+            ModelBackendBridge.shared.modelManager?.releaseSessions(ofDeletedConversations: excludedConversationIDs)
             AppHaptics.notification(.success)
         } catch {
             contentLogger.error("Failed to save after deleting all conversations: \((error as NSError).localizedDescription, privacy: .public)")
@@ -186,6 +188,7 @@ extension ContentView {
             try modelContext.save()
             deleteAttachmentFiles(attachmentURLsToDelete)
             scheduleAttachmentStorageCleanup(excludingConversationIDs: deletedIDs)
+            ModelBackendBridge.shared.modelManager?.releaseSessions(ofDeletedConversations: deletedIDs)
             AppHaptics.notification(.success)
             // Open the kept chat when nothing was open; a draft stays where it is.
             if plan.opensKeptChat, let keptConversation, selection?.id != keptConversation.id {
@@ -246,6 +249,7 @@ extension ContentView {
             try modelContext.save()
             deleteAttachmentFiles(attachmentURLsToDelete)
             scheduleAttachmentStorageCleanup(excludingConversationIDs: excludedConversationIDs)
+            ModelBackendBridge.shared.modelManager?.releaseSessions(ofDeletedConversations: excludedConversationIDs)
             contentLogger.notice("Auto-deleted \(conversationsToDelete.count, privacy: .public) conversations older than \(autoDeleteDays, privacy: .public) days")
         } catch {
             contentLogger.error("Failed to auto-delete old conversations: \((error as NSError).localizedDescription, privacy: .public)")

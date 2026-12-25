@@ -375,6 +375,14 @@ extension MinnowTests {
 
     // MARK: - Cancellation
 
+    @Test func deletingChatsReleasesOnlyTheirSessions() {
+        let deleted = UUID()
+        let kept = UUID()
+
+        #expect(MLXInferenceWorker.sessionsToRelease(deleted: [deleted, UUID()], stored: [kept, deleted]) == [deleted])
+        #expect(MLXInferenceWorker.sessionsToRelease(deleted: [deleted], stored: [kept]).isEmpty)
+    }
+
     @Test func mlxGenerationStreamThrowsCancellationInsteadOfFinishingQuietly() async {
         let (generations, continuation) = AsyncThrowingStream<Generation, Error>.makeStream()
         let (firstChunk, firstChunkContinuation) = AsyncStream<Void>.makeStream()

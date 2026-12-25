@@ -637,12 +637,16 @@ nonisolated enum MessageDisplayTextCleaner {
 
 nonisolated extension Array where Element == Message {
     /// Returns messages sorted by `order`, breaking ties with `createdAt`.
+    ///
+    /// Reads each SwiftData property once instead of on every comparison: the chat
+    /// view sorts its messages on every body pass, including each composer keystroke.
     var sortedByOrder: [Message] {
-        self.sorted {
-            if $0.order == $1.order {
-                return $0.createdAt < $1.createdAt
-            }
-            return $0.order < $1.order
+        let keyed = map { (order: $0.order, createdAt: $0.createdAt, message: $0) }
+        func precedes(_ lhs: (order: Int, createdAt: Date, message: Message),
+                      _ rhs: (order: Int, createdAt: Date, message: Message)) -> Bool {
+            lhs.order == rhs.order ? lhs.createdAt < rhs.createdAt : lhs.order < rhs.order
         }
+        let isSorted = zip(keyed, keyed.dropFirst()).allSatisfy { !precedes($1, $0) }
+        return isSorted ? self : keyed.sorted(by: precedes).map(\.message)
     }
 }

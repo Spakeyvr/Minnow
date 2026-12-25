@@ -163,6 +163,20 @@ extension MinnowTests {
         #expect(sorted.map(\.text) == ["first", "tie-early", "second"])
     }
 
+    @Test func sortingMatchesAPlainComparatorSortForAnyInputOrder() {
+        let base = Date(timeIntervalSince1970: 1_000)
+        let ordered = (0..<40).map { index in
+            // Pairs share an order, so half the comparisons fall through to the date.
+            Message(role: .user, text: "\(index)", createdAt: base.addingTimeInterval(Double(index)), order: index / 2)
+        }
+        var generator = SystemRandomNumberGenerator()
+
+        #expect([Message]().sortedByOrder.isEmpty)
+        #expect(ordered.sortedByOrder.map(\.text) == ordered.map(\.text))
+        #expect(Array(ordered.reversed()).sortedByOrder.map(\.text) == ordered.map(\.text))
+        #expect(ordered.shuffled(using: &generator).sortedByOrder.map(\.text) == ordered.map(\.text))
+    }
+
     // MARK: - JSON-backed message properties
 
     @Test func searchInvocationsRoundTripAndMirrorTheFirstQuery() {

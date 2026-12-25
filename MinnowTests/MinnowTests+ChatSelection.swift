@@ -175,6 +175,20 @@ extension MinnowTests {
         #expect(preview.hasPrefix("word word"))
     }
 
+    @Test func sidebarPreviewIsBuiltOnceWhileALongReplyKeepsGrowing() {
+        let cache = ConversationRow.truncatedPreviewCache
+        cache.removeAll()
+        let start = String(repeating: "word ", count: 400)
+
+        let preview = ConversationRow.previewSnippet(from: start)
+        #expect(cache.count == 1)
+        #expect(ConversationRow.previewSnippet(from: start + "and more") == preview)
+        #expect(cache.count == 1)
+        // Short texts are still changing, so they are not kept.
+        _ = ConversationRow.previewSnippet(from: "Short")
+        #expect(cache.count == 1)
+    }
+
     @Test func sidebarPreviewFallsBackToTheWholeTextWhenItStartsHidden() {
         let hiddenSources = "<sources>" + String(repeating: "source text ", count: 400) + "</sources>"
         #expect(ConversationRow.previewSnippet(from: hiddenSources + "Visible after sources") == "Visible after sources")

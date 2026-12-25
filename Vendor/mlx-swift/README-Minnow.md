@@ -93,6 +93,12 @@ Prompt-cache patches in `mlx-swift-lm`:
   `state`, so its quantizers are built once with the saved bit widths instead
   of first with the defaults.
 
+Tool-call patches in `mlx-swift-lm`:
+
+- `ToolCallProcessor` looks for an inline format's opening text
+  (`ToolCallParser.inlineTrigger`) and parses only from there. Upstream ran the
+  Qwen XML regex over the whole reply on every token, with or without tools.
+
 Cancellation patches in `mlx-swift-lm`:
 
 - the chunked text prefill in `LLMModel.prepare` and Qwen 3.5's `prepare`

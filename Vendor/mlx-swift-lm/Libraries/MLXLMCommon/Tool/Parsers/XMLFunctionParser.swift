@@ -7,6 +7,7 @@ import Foundation
 public struct XMLFunctionParser: ToolCallParser, Sendable {
     public let startTag: String? = nil  // Inline format - no wrapper tags
     public let endTag: String? = nil
+    public let inlineTrigger: String? = "<function="
 
     public init() {}
 

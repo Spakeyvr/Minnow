@@ -16,6 +16,40 @@ import FoundationModels
 @testable import Minnow
 
 extension MinnowTests {
+    @Test func xmlToolCallIsFoundAfterALongReplyWhereverItsChunksSplit() throws {
+        let call = "<function=webSearch>\n<parameter=query>\nSwift <b> news\n</parameter>\n</function>"
+        for chunkSize in [1, 2, 7, 9, 10, 11, call.count] {
+            let processor = ToolCallProcessor(format: .xmlFunction)
+            let prose = Array(repeating: "Prose with a < b and </function> é🙂\n", count: 200)
+            var visible = ""
+            for chunk in prose { visible += processor.processChunk(chunk) ?? "" }
+            #expect(visible == prose.joined())
+            #expect(processor.toolCalls.isEmpty)
+
+            var rest = Substring("ok <func" + call.dropFirst(5))
+            while !rest.isEmpty {
+                _ = processor.processChunk(String(rest.prefix(chunkSize)))
+                rest = rest.dropFirst(chunkSize)
+            }
+
+            let parsed = try #require(processor.toolCalls.first, "chunk size \(chunkSize)")
+            #expect(processor.toolCalls.count == 1)
+            #expect(parsed.function.name == "webSearch")
+            #expect(parsed.function.arguments["query"] == .string("Swift <b> news"))
+
+            // A second call in the same reply is still found.
+            _ = processor.processChunk("then " + call)
+            #expect(processor.toolCalls.count == 2)
+        }
+    }
+
+    @Test func onlyTheXMLFormatScansForAnOpeningFunctionTag() {
+        let parser = XMLFunctionParser()
+        #expect(parser.inlineTrigger == "<function=")
+        // Formats with their own tags are not affected.
+        #expect(ToolCallFormat.lfm2.createParser().inlineTrigger == nil)
+    }
+
     @Test func qwenToolTemplateInspectionPrefersXMLFunctionFormat() {
         let packageContents = """
         <tool_call>

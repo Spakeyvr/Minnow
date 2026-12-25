@@ -71,6 +71,39 @@ extension MLXModelManager {
         let totalBytes: Int
     }
 
+    /// Candidates measured before a message or the app leaving the foreground stopped
+    /// the run, so the next run only measures the rest. Only results taken under the same
+    /// conditions are comparable: anything else in `Conditions` starts over.
+    nonisolated struct PartialTuningResults: Sendable {
+        struct Conditions: Equatable, Sendable {
+            let modelID: String
+            let cacheConfiguration: MLXSessionCacheConfiguration
+            let thermalState: ProcessInfo.ThermalState
+        }
+
+        let conditions: Conditions
+        private(set) var results: [TuningBenchmarkResult] = []
+
+        init(conditions: Conditions) {
+            self.conditions = conditions
+        }
+
+        mutating func record(_ result: TuningBenchmarkResult) {
+            results.removeAll { $0.candidate == result.candidate }
+            results.append(result)
+        }
+
+        func remaining(of candidates: [Int]) -> [Int] {
+            candidates.filter { candidate in !results.contains { $0.candidate == candidate } }
+        }
+
+        /// `stored` when it was measured under `conditions`, otherwise an empty set.
+        static func resuming(_ stored: Self?, under conditions: Conditions) -> Self {
+            guard let stored, stored.conditions == conditions else { return Self(conditions: conditions) }
+            return stored
+        }
+    }
+
     nonisolated internal static func selectFastestSafeCandidate(
         _ candidates: [TuningBenchmarkResult],
         wiredMemoryCap: Int?,
@@ -325,9 +358,18 @@ extension MLXModelManager {
             self.aggressivelyFreeMemory(reason: "tuning.start")
 
             let benchmarkPrompt = await self.makeBenchmarkPrompt(container: container)
-            var prefillResults: [TuningBenchmarkResult] = []
+            guard !Task.isCancelled, let cacheParameters = candidateParameters.first?.1 else { return }
+            var partialResults = PartialTuningResults.resuming(
+                self.partialTuningResults,
+                under: .init(
+                    modelID: model.id,
+                    cacheConfiguration: MLXSessionCacheConfiguration(parameters: cacheParameters),
+                    thermalState: ProcessInfo.processInfo.thermalState
+                )
+            )
+            let remainingCandidates = partialResults.remaining(of: prefillCandidates)
 
-            for (candidate, parameters) in candidateParameters {
+            for (candidate, parameters) in candidateParameters where remainingCandidates.contains(candidate) {
                 guard !Task.isCancelled else { return }
                 do {
                     let result = try await Self.measureTuningCandidate(
@@ -336,7 +378,11 @@ extension MLXModelManager {
                         parameters: parameters,
                         candidate: candidate
                     )
-                    prefillResults.append(result)
+                    // A cancelled run may finish its last step after teardown or a
+                    // memory warning cleared the stored results; it must not restore them.
+                    guard !Task.isCancelled else { return }
+                    partialResults.record(result)
+                    self.partialTuningResults = partialResults
                     self.aggressivelyFreeMemory(reason: "tuning.candidate.between")
                 } catch is CancellationError {
                     self.aggressivelyFreeMemory(reason: "tuning.cancelled")
@@ -350,6 +396,7 @@ extension MLXModelManager {
             }
 
             guard !Task.isCancelled else { return }
+            let prefillResults = partialResults.results
             guard !prefillResults.isEmpty else { return }
 
             let selectedPrefill = Self.selectFastestSafeCandidate(
@@ -358,6 +405,7 @@ extension MLXModelManager {
                 preferLargerCandidateOnTie: true
             )
             let activeBytesEstimate = selectedPrefill.kvBytes + selectedPrefill.workspaceBytes
+            self.partialTuningResults = nil
 
             Self.storePersistedPrefillStepSize(
                 selectedPrefill.candidate,

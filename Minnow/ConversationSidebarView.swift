@@ -73,6 +73,10 @@ struct ConversationRow: View {
             .first { !$0.isEmpty }
     }
 
+    /// Stripped previews by the text they were built from. Shorter texts are not cached:
+    /// while one streams, every repaint would add an entry that is never read again.
+    static let truncatedPreviewCache = BoundedCache<String, String>(limit: 32)
+
     /// The preview of one message, built from its beginning only. Falls back to the whole
     /// text when hidden blocks fill the part that was read.
     static func previewSnippet(from text: String) -> String {
@@ -80,7 +84,12 @@ struct ConversationRow: View {
               cutoff < text.endIndex else {
             return String(stripForPreview(text).prefix(previewLengthLimit))
         }
-        let snippet = stripForPreview(String(text[..<cutoff]), isTruncated: true)
+        let start = String(text[..<cutoff])
+        // The start of a long reply stops changing while the rest streams in, but its
+        // row still re-renders on each repaint.
+        let snippet = truncatedPreviewCache.value(for: start, orInsert: {
+            stripForPreview(start, isTruncated: true)
+        })
         if !snippet.isEmpty {
             return String(snippet.prefix(previewLengthLimit))
         }

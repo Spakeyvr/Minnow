@@ -328,7 +328,11 @@ nonisolated enum RichTextFeatureDetector {
     )
 
     static func requiresAdvancedRendering(_ text: String) -> Bool {
-        guard !text.isEmpty else { return false }
+        // Every form in `mathPattern` contains a `$` or a backslash, so most prose
+        // skips the code masking and the regex.
+        guard text.utf8.contains(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\\") }) else {
+            return false
+        }
         // Swift interpolation (`\(name)`) and TeX-looking strings inside code are
         // not math. Masking code first keeps a snippet from spawning a WebView.
         let searchable = textOutsideCode(text)

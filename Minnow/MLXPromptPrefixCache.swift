@@ -94,6 +94,12 @@ nonisolated struct MLXPromptPrefixCache: Sendable {
         return count
     }
 
+    /// Whether a stable prefix can pass `prefixTokenCount` for any prompt. The match
+    /// is never longer than the stable prefix itself.
+    static func canServe(stablePrefix: [Int32]) -> Bool {
+        stablePrefix.count >= minimumPrefixTokens
+    }
+
     static func commonPrefix(of sequences: [[Int32]]) -> [Int32] {
         guard var prefix = sequences.first else { return [] }
         for sequence in sequences.dropFirst() {
@@ -230,8 +236,6 @@ nonisolated struct MLXPromptPrefixCache: Sendable {
                     input.text.tokens.asType(.int32).reshaped(-1).asArray(Int32.self)
                 }
 
-                let fullInput = try await render(promptMessages.messages)
-                let fullTokens = tokens(fullInput)
                 // The probes depend only on the model and the stable prompt,
                 // so they are rendered once rather than on every new session
                 // and every explicit-history tool-loop iteration.
@@ -246,6 +250,15 @@ nonisolated struct MLXPromptPrefixCache: Sendable {
                     stablePrefix = Self.commonPrefix(of: probes)
                     memo.storeStablePrefix(stablePrefix, for: stablePrefixKey)
                 }
+                // Checked before the whole chat is rendered and tokenized: the caller
+                // does both again when there is no prefix to use.
+                guard Self.canServe(stablePrefix: stablePrefix) else {
+                    logger.notice("MLX prompt prefix skipped: stable prompt too short")
+                    return nil
+                }
+
+                let fullInput = try await render(promptMessages.messages)
+                let fullTokens = tokens(fullInput)
                 guard let prefixCount = Self.prefixTokenCount(full: fullTokens, stablePrefix: stablePrefix) else {
                     logger.notice("MLX prompt prefix skipped: no stable prefix of useful length")
                     return nil

@@ -275,6 +275,36 @@ extension MinnowTests {
         try await waitUntil { !viewModel.context.hasChanges }
     }
 
+    @Test func streamingSaveWaitsUntilAMoreUrgentChangeBringsItForward() async throws {
+        let viewModel = try makeChat([(.user, "Hello")])
+        viewModel.immediateSave()
+
+        viewModel.conversation.messages[0].text = "Streaming"
+        viewModel.scheduleCoalescedSave(after: .seconds(60))
+        let streamingDeadline = try #require(viewModel.pendingSaveDeadline)
+        // A later repaint joins the pending save instead of pushing it back.
+        viewModel.scheduleCoalescedSave(after: .seconds(60))
+        #expect(viewModel.pendingSaveDeadline == streamingDeadline)
+        #expect(viewModel.context.hasChanges)
+
+        viewModel.scheduleCoalescedSave()
+        #expect(try #require(viewModel.pendingSaveDeadline) < streamingDeadline)
+        try await waitUntil { !viewModel.context.hasChanges }
+        #expect(viewModel.pendingSaveTask == nil)
+    }
+
+    @Test func immediateSaveFlushesAPendingStreamingSave() throws {
+        let viewModel = try makeChat([(.user, "Hello")])
+        viewModel.conversation.messages[0].text = "Streaming"
+        viewModel.scheduleCoalescedSave(after: .seconds(60))
+
+        viewModel.immediateSave()
+
+        #expect(!viewModel.context.hasChanges)
+        #expect(viewModel.pendingSaveTask == nil)
+        #expect(viewModel.pendingSaveDeadline == nil)
+    }
+
     @Test func renumberingAlreadyOrderedMessagesChangesNothing() throws {
         let viewModel = try makeChat([(.user, "a"), (.assistant, "b"), (.user, "c")])
         viewModel.immediateSave()

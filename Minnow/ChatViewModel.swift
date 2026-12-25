@@ -113,7 +113,12 @@ final class ChatViewModel: ObservableObject {
 
     // MARK: - Coalesced saving with optimized debouncing
     var pendingSaveTask: Task<Void, Never>?
+    /// When `pendingSaveTask` saves, so a more urgent change can bring it forward.
+    var pendingSaveDeadline: ContinuousClock.Instant?
     let saveInterval: Duration = .milliseconds(300) // Optimized for streaming performance
+    /// Repaints of a streaming reply save less often: each save rewrites the whole
+    /// growing message on the main thread. Ending the stream or leaving the app saves at once.
+    let streamingSaveInterval: Duration = .seconds(2)
     var saveCount: Int = 0
     let forceSaveThreshold: Int = 25 // Balance between persistence and performance
     private var lifecycleSaveCancellables: [AnyCancellable] = []

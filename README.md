@@ -55,10 +55,14 @@ Warnings are treated as errors, so any new warning will fail the build.
 Run the tests with Product > Test in Xcode, or from the terminal:
 
 ```bash
-xcodebuild -project Minnow.xcodeproj -scheme Minnow -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+Scripts/test.sh                                      # unit tests, while iterating
+Scripts/test.sh ui MinnowUITests/MinnowUITests/testRenamingAChatKeepsItsPlaceInTheSidebar   # only the UI tests a change affects
+Scripts/test.sh all                                  # everything, once before review
 ```
 
-Replace the simulator name with one installed on your Mac. Unit tests use Swift Testing and live in `MinnowTests/`. UI tests use XCTest and live in `MinnowUITests/`. The tests use mocks and launch flags, so they do not need downloaded models, network access, or an API key.
+The script keeps one build folder per checkout, creates a "Minnow Tests" simulator on first use, and stops a run that hangs. After the first build the unit tests take about a minute; the UI suite takes about 15 minutes, so run it once at the end rather than after every change. Set `SIMULATOR_ID` to use another simulator.
+
+Unit tests use Swift Testing and live in `MinnowTests/`. UI tests use XCTest and live in `MinnowUITests/`. The tests use mocks and launch flags, so they do not need downloaded models, network access, or an API key.
 
 ## Web search setup
 

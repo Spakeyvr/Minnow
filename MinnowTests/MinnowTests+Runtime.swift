@@ -143,6 +143,19 @@ extension MinnowTests {
         #expect(MLXPromptPrefixCache.prefixTokenCount(full: shared, probes: [shared + [1]]) == nil)
     }
 
+    @Test func promptPrefixTooShortForAnyPromptIsRejectedBeforeRendering() {
+        let minimum = MLXPromptPrefixCache.minimumPrefixTokens
+        for length in [0, 1, minimum - 1, minimum, minimum + 1] {
+            let stable = (0..<Int32(length)).map { $0 }
+            let bestCase = stable + [9_999]
+            // The early check must agree with the full one on the best possible prompt.
+            #expect(
+                MLXPromptPrefixCache.canServe(stablePrefix: stable)
+                    == (MLXPromptPrefixCache.prefixTokenCount(full: bestCase, stablePrefix: stable) != nil)
+            )
+        }
+    }
+
     @Test func promptPrefixKeyChangesWithModelTokensAndCacheLayout() {
         let tokens: [Int32] = [1, 2, 3]
         let base = MLXPromptPrefixCache.entryKey(

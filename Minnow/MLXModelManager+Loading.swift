@@ -20,6 +20,13 @@ extension MLXModelManager {
         }
     }
 
+    /// Frees the KV caches of deleted chats, which nothing can use again.
+    func releaseSessions(ofDeletedConversations conversationIDs: Set<UUID>) {
+        Task {
+            await inferenceWorker.releaseDeletedConversations(conversationIDs)
+        }
+    }
+
     func startLoading(modelID: String? = nil, source: String = "unknown") {
         let preferredModel = modelID.flatMap { id in
             availableModels.first(where: { $0.id == id })

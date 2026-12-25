@@ -426,6 +426,8 @@ actor MLXInferenceWorker {
     /// its session has finished with the KV cache, which can take the rest of
     /// a prefill, so the next request never prefills alongside it.
     private var generationInProgress = false
+    /// The chat the running generation answers, while it holds the slot.
+    private var generatingConversationID: UUID?
     private var generationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Writes the prompt prefixes the last request prefilled. Started once its
     /// response has been delivered, and awaited before the next generation or a
@@ -496,6 +498,26 @@ actor MLXInferenceWorker {
         )
     }
 
+    /// Releases the KV of chats that no longer exist. Unlike `invalidateConversation`,
+    /// this leaves another chat's running generation able to store its session.
+    func releaseDeletedConversations(_ conversationIDs: Set<UUID>) async {
+        if let generatingConversationID, conversationIDs.contains(generatingConversationID) {
+            // A stopped reply can still be finishing; it must not store its session.
+            stateRevision &+= 1
+        }
+        let stored = Self.sessionsToRelease(deleted: conversationIDs, stored: sessions.keys)
+        guard !stored.isEmpty else { return }
+        await discardSessions(conversationIDs: stored)
+        logger.notice("MLX released \(stored.count, privacy: .public) session(s) of deleted chats")
+    }
+
+    nonisolated static func sessionsToRelease(
+        deleted: Set<UUID>,
+        stored: some Sequence<UUID>
+    ) -> [UUID] {
+        stored.filter(deleted.contains)
+    }
+
     func invalidateAll(reason: String) async {
         // Bump even when the cache is currently empty so in-flight generations
         // cannot repopulate it with state that predates this invalidation.
@@ -514,6 +536,7 @@ actor MLXInferenceWorker {
         onToolCall: @escaping @Sendable (MLXToolCall) -> Void
     ) async throws -> MLXInferenceResponse {
         await acquireGenerationSlot()
+        generatingConversationID = request.conversationID
         defer { releaseGenerationSlot() }
         await finishDeferredPrefixSave()
 
@@ -664,6 +687,7 @@ actor MLXInferenceWorker {
 
     private func releaseGenerationSlot() {
         generationInProgress = false
+        generatingConversationID = nil
         if !generationWaiters.isEmpty {
             generationWaiters.removeFirst().resume()
         }

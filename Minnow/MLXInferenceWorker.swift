@@ -1119,6 +1119,25 @@ actor MLXInferenceWorker {
 
     // MARK: - Session Lifecycle
 
+    /// Why a finished generation's session is dropped instead of stored, or nil to
+    /// keep it. Everything listed here could never be reused, so storing it would
+    /// only hold its KV in memory and take a slot from another chat.
+    nonisolated static func sessionDiscardReason(
+        ownsState: Bool,
+        reply: String,
+        continuesSessions: Bool,
+        cachedTokenCount: Int,
+        sessionTokenLimit: Int?
+    ) -> String? {
+        if !ownsState { return "stale-generation" }
+        // A blank reply is never replayed, so no later request could match.
+        if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "blank-reply" }
+        if !continuesSessions { return "template-cannot-continue" }
+        // Same comparison as `sessionReuseDecision`, which would refuse the session.
+        if let sessionTokenLimit, cachedTokenCount > sessionTokenLimit { return "session-too-long" }
+        return nil
+    }
+
     private func persistSession(
         _ session: ChatSession,
         request: MLXInferenceRequest,
@@ -1139,17 +1158,13 @@ actor MLXInferenceWorker {
             expectedStateRevision: generationStateRevision,
             currentStateRevision: stateRevision
         )
-        // A blank reply is never replayed, so no later request could match, and a
-        // model that cannot continue a session would only hold its KV in memory.
-        let discardReason: String? = if !ownsState {
-            "stale-generation"
-        } else if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            "blank-reply"
-        } else if !loadedModel.model.family.continuesPersistentSessions {
-            "template-cannot-continue"
-        } else {
-            nil
-        }
+        let discardReason = Self.sessionDiscardReason(
+            ownsState: ownsState,
+            reply: reply,
+            continuesSessions: loadedModel.model.family.continuesPersistentSessions,
+            cachedTokenCount: cachedTokenCount,
+            sessionTokenLimit: request.sessionTokenLimit
+        )
         if let discardReason {
             if sessions[conversationID]?.session === session {
                 sessions.removeValue(forKey: conversationID)

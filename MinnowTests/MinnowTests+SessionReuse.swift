@@ -329,6 +329,32 @@ extension MinnowTests {
         ]))
     }
 
+    @Test func sessionsNoLaterTurnCouldReuseAreNotStored() {
+        func reason(
+            ownsState: Bool = true,
+            reply: String = "Hello!",
+            continuesSessions: Bool = true,
+            tokens: Int = 100,
+            limit: Int? = 4_096
+        ) -> String? {
+            MLXInferenceWorker.sessionDiscardReason(
+                ownsState: ownsState,
+                reply: reply,
+                continuesSessions: continuesSessions,
+                cachedTokenCount: tokens,
+                sessionTokenLimit: limit
+            )
+        }
+
+        #expect(reason() == nil)
+        #expect(reason(tokens: 4_096) == nil)
+        #expect(reason(tokens: 4_097) == "session-too-long")
+        #expect(reason(tokens: 100_000, limit: nil) == nil)
+        #expect(reason(ownsState: false) == "stale-generation")
+        #expect(reason(reply: " \n") == "blank-reply")
+        #expect(reason(continuesSessions: false) == "template-cannot-continue")
+    }
+
     @Test func mlxPendingTurnAcceptsOnlyCleanedUpFormsOfWhatItHolds() {
         let reply = MLXPendingTurnSignature(
             role: .assistant,

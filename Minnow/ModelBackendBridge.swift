@@ -178,7 +178,7 @@ class ModelBackendBridge: ObservableObject {
         if conversation.preferredBackendRawValue != preferredBackend.rawValue && !hasNonSystemMessages {
             conversation.preferredBackendRawValue = preferredBackend.rawValue
         }
-        if conversation.preferredModelID == nil && !hasNonSystemMessages {
+        if let preferredModelID, conversation.preferredModelID == nil && !hasNonSystemMessages {
             conversation.preferredModelID = preferredModelID
         }
 
@@ -309,10 +309,18 @@ class ModelBackendBridge: ObservableObject {
     }
 
     private func persistSelectionToActiveConversation() {
-        activeConversation?.preferredBackendRawValue = selectedBackend.rawValue
-        activeConversation?.preferredModelID = selectedModelID
+        guard let activeConversation else { return }
+        // Opening a chat ends up here too. Assigning an equal value still dirties the
+        // row, which would write to disk every time a chat is opened.
+        if activeConversation.preferredBackendRawValue != selectedBackend.rawValue {
+            activeConversation.preferredBackendRawValue = selectedBackend.rawValue
+        }
+        if activeConversation.preferredModelID != selectedModelID {
+            activeConversation.preferredModelID = selectedModelID
+        }
+        guard let context = activeConversation.modelContext, context.hasChanges else { return }
         do {
-            try activeConversation?.modelContext?.save()
+            try context.save()
         } catch {
             bridgeLogger.error("Failed to persist backend selection: \((error as NSError).localizedDescription, privacy: .public)")
         }

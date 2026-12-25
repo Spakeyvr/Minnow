@@ -481,6 +481,29 @@ extension MinnowTests {
         #expect(storedConversation.preferredModelID == "persisted-model")
     }
 
+    @Test func reopeningAChatDoesNotSaveItsUnchangedModelChoice() throws {
+        let context = try makeContext()
+        let conversation = Conversation(title: "Saved")
+        conversation.preferredBackendRawValue = ModelBackendBridge.Backend.foundationModels.rawValue
+        context.insert(conversation)
+        try context.save()
+
+        let bridge = testEnvironment.bridge
+        bridge.bindConversation(conversation)
+        try context.save()
+
+        nonisolated(unsafe) var saveCount = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: context, queue: nil
+        ) { _ in saveCount += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        bridge.bindConversation(conversation)
+
+        #expect(saveCount == 0)
+        #expect(!context.hasChanges)
+    }
+
     @Test func bridgeDisplayNameUsesSelectedModelInsteadOfStaleLoadedModel() throws {
         let bridge = makeBackendBridge()
         let manager = makeModelManager()

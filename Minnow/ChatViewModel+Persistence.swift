@@ -11,9 +11,10 @@ extension ChatViewModel {
 
     // MARK: - Coalesced Save
 
-    internal func scheduleCoalescedSave() {
+    internal func scheduleCoalescedSave(after requestedInterval: Duration? = nil) {
+        let interval = requestedInterval ?? saveInterval
         // Every mutation either joins the pending save or schedules one, so a
-        // crash loses at most `saveInterval` of changes. The count of mutations
+        // crash loses at most `interval` of changes. The count of mutations
         // since the last save additionally forces a save during a burst of
         // updates that arrive faster than the debounce interval.
         saveCount += 1
@@ -23,13 +24,17 @@ extension ChatViewModel {
             return
         }
 
+        let deadline = ContinuousClock.now + interval
         if let existing = pendingSaveTask, !existing.isCancelled {
-            return // Task already scheduled; it saves this mutation too
+            // The scheduled task saves this mutation too, unless it runs too late for it.
+            if let pendingSaveDeadline, pendingSaveDeadline <= deadline { return }
+            existing.cancel()
         }
 
+        pendingSaveDeadline = deadline
         pendingSaveTask = Task { @MainActor [weak self] in
             guard let self = self else { return }
-            try? await Task.sleep(for: self.saveInterval)
+            try? await Task.sleep(for: interval)
             // After this guard the body runs synchronously on the main actor,
             // so it cannot interleave with immediateSave() or a newer task; the
             // unconditional nil-out below can only clear this task.
@@ -49,6 +54,7 @@ extension ChatViewModel {
                 }
             }
             self.pendingSaveTask = nil
+            self.pendingSaveDeadline = nil
         }
     }
 
@@ -64,6 +70,7 @@ extension ChatViewModel {
         insertIntoContextIfNeeded()
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
+        pendingSaveDeadline = nil
         saveCount = 0
         do {
             try context.save()

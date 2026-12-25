@@ -416,7 +416,7 @@ extension ChatViewModel {
             lastModelWrite = now
             // lastUpdated is set when the turn starts and ends, not on every repaint:
             // the sidebar sorts and groups by it, so each write re-renders the sidebar.
-            scheduleCoalescedSave()
+            scheduleCoalescedSave(after: streamingSaveInterval)
         }
 
         @MainActor

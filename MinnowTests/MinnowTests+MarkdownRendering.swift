@@ -64,6 +64,22 @@ extension MinnowTests {
         #expect(message.isFinal)
     }
 
+    @Test func repaintsSlowDownAsAReplyGrowsAndWhileThinking() {
+        func interval(_ bytes: Int, thinking: Bool = false, base: TimeInterval = 0.12) -> TimeInterval {
+            ChatViewModel.repaintInterval(base: base, replyByteCount: bytes, isThinking: thinking)
+        }
+
+        #expect(interval(0) == 0.12)
+        #expect(interval(4_095) == 0.12)
+        #expect(interval(4_096) > interval(4_095))
+        #expect(interval(12_288) > interval(12_287))
+        #expect(abs(interval(1_000_000) - 0.3) < 0.001)
+        #expect(abs(interval(0, thinking: true) - 0.3) < 0.001)
+        #expect(interval(1_000_000, thinking: true) == interval(1_000_000))
+        // Tests repaint every chunk by setting the base to zero.
+        #expect(interval(1_000_000, thinking: true, base: 0) == 0)
+    }
+
     @Test func webMarkdownRendersBlocksAndLatestStreamingUpdateWithoutReloading() async throws {
         let renderer = MarkdownWebTestHarness()
         defer { renderer.close() }

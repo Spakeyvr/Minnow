@@ -369,6 +369,24 @@ extension ChatViewModel {
         )
     }
 
+    /// Shortest gap before the next repaint. Each repaint scans and lays out the whole
+    /// reply again, so a fixed rate costs more and more as the reply grows. Thinking text
+    /// sits behind a label unless its sheet is open, so it repaints less often too.
+    /// A zero `base` repaints every chunk.
+    nonisolated static func repaintInterval(
+        base: TimeInterval,
+        replyByteCount: Int,
+        isThinking: Bool
+    ) -> TimeInterval {
+        guard base > 0 else { return 0 }
+        let scale: Double = switch replyByteCount {
+        case ..<4_096: 1
+        case ..<12_288: 1.75
+        default: 2.5
+        }
+        return base * (isThinking ? max(scale, 2.5) : scale)
+    }
+
     private func performStreaming(preparation: StreamPreparation) async -> StreamConsumptionResult {
         // Resolved once: re-finding the message by ID walks the relationship on every event.
         let target = preparation.target
@@ -406,12 +424,19 @@ extension ChatViewModel {
             startedAt: generationStartedAt
         )
 
+        let streamsRawThinking = if case .mlx = preparation.backendRequest { target.isReasoningMode } else { false }
+
         @MainActor
         func renderIfThrottled() {
             // Limit repaint frequency without waiting for a minimum chunk size:
             // a newline or closing Markdown delimiter can change the entire layout.
             let now = Date()
-            guard now.timeIntervalSince(lastModelWrite) >= streamRepaintInterval else { return }
+            let interval = Self.repaintInterval(
+                base: streamRepaintInterval,
+                replyByteCount: result.cumulativeText.utf8.count,
+                isThinking: streamsRawThinking && target.finalAnswer == nil
+            )
+            guard now.timeIntervalSince(lastModelWrite) >= interval else { return }
             updateMessageWithReasoningContent(target, fullText: result.cumulativeText, finalize: false)
             lastModelWrite = now
             // lastUpdated is set when the turn starts and ends, not on every repaint:

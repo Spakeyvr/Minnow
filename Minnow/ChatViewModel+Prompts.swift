@@ -99,7 +99,6 @@ extension ChatViewModel {
     }
 
     func setReasoningMode(_ enabled: Bool) {
-        let previousValue = conversation.reasoningMode
         conversation.reasoningMode = enabled
         if enabled {
             conversation.smartReasoningMode = false // Disable smart mode when manual mode is enabled
@@ -110,9 +109,8 @@ extension ChatViewModel {
         if conversation.modelContext != nil {
             immediateSave()
         }
-        if previousValue != enabled {
-            invalidateMLXConversationSession(reason: "reasoning_mode_changed")
-        }
+        // The MLX session stays: each prompt carries its own `enable_thinking`, so
+        // the cached conversation still matches (see `MLXSessionKey.canServe`).
     }
 
     private func customSystemPromptText(from snapshots: [MessageSnapshot]) -> String? {
@@ -169,7 +167,6 @@ extension ChatViewModel {
     }
 
     func setSmartReasoningMode(_ enabled: Bool) {
-        let previousValue = conversation.smartReasoningMode
         conversation.smartReasoningMode = enabled
         if enabled {
             conversation.reasoningMode = false // Disable manual mode when smart mode is enabled
@@ -180,9 +177,7 @@ extension ChatViewModel {
         if conversation.modelContext != nil {
             immediateSave()
         }
-        if previousValue != enabled {
-            invalidateMLXConversationSession(reason: "smart_reasoning_mode_changed")
-        }
+        // The MLX session stays, as in `setReasoningMode`.
     }
 
     func invalidateMLXConversationSession(reason: String) {

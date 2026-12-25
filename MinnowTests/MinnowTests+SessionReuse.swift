@@ -296,6 +296,26 @@ extension MinnowTests {
         #expect(decision(limit: 4_096) == .sessionTooLong)
     }
 
+    @Test(arguments: [true, false])
+    func changingReasoningModeBetweenTurnsKeepsTheSessionReusable(smart: Bool) async throws {
+        let viewModel = try makeViewModel()
+        appendMessage(to: viewModel, role: .user, text: "Explain Swift actors.", order: 0)
+        let firstTurn = try await viewModel.buildMLXPrompt(upToOrderExclusive: 1)
+        let stored = try storedSession(afterAnswering: firstTurn, with: "Actors protect mutable state.")
+        appendMessage(to: viewModel, role: .assistant, text: "Actors protect mutable state.", order: 1)
+        appendMessage(to: viewModel, role: .user, text: "And Sendable?", order: 2)
+
+        if smart {
+            viewModel.setSmartReasoningMode(true)
+        } else {
+            viewModel.setReasoningMode(true)
+        }
+        let secondTurn = try await viewModel.buildMLXPrompt(upToOrderExclusive: 3)
+
+        #expect(secondTurn.messages.first?.content == firstTurn.messages.first?.content)
+        #expect(reuseDecision(for: secondTurn, stored: stored, key: sessionKey(enableThinking: true)) == .reuse)
+    }
+
     @Test func lfmSessionsAreNeverContinuedBecauseItsTemplateRepeatsBOS() {
         #expect(!MLXModelManager.MLXModelInfo.Family.lfm25.continuesPersistentSessions)
         #expect(MLXModelManager.MLXModelInfo.Family.qwen35.continuesPersistentSessions)
